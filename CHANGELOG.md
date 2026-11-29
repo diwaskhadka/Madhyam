@@ -14,6 +14,7 @@ How to cut a release and how to add a platform: [docs/RELEASING.md](docs/RELEASI
 - **Smoother category lists:** moving through the categories in Movies, Series and Live TV no longer rebuilds the posters or channels at every step; the list shows the category you stop on (after a quarter of a second) and is rebuilt once instead of twice. Right or OK straight after moving waits for that category and lands in it.
 - **Search results by quality:** a row of chips over the results, All · 4K · Full HD · HD · Other, with how many results each has. Moving onto a chip filters at once, with no new search; Down goes into the results. The quality comes from tags in the name and the category (4K, UHD, 3840P, FHD, 1080P, BluRay, HD, 720P …), so it works for Live TV, Movies and Series, in Search and in a section's own search.
 - **Search results as tiles or rows:** results now wrap onto new lines as tiles, like the Movies grid. The Tiles / Rows button at the top switches to one sliding row per kind and is remembered. Right from the search box now reaches it (and the gear).
+- **Search results by language:** a second row of chips, All languages · English · German · …, most results first, read from the tags playlists put on categories and names ("DE| …", "EN - …"). Moving onto a language shows only its results; hold OK on one to leave it out of search from now on, and Show N hidden brings them back.
 
 ## 1.1.1
 
