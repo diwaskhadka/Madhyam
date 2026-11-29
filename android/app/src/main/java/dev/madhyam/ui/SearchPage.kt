@@ -69,6 +69,7 @@ import androidx.tv.material3.ClickableSurfaceDefaults
 import androidx.tv.material3.Icon
 import androidx.tv.material3.Surface
 import androidx.tv.material3.Text
+import dev.madhyam.MY_LANGUAGES
 import dev.madhyam.MainViewModel
 import dev.madhyam.Language
 import dev.madhyam.Quality
@@ -302,14 +303,25 @@ private fun LanguageChips(vm: MainViewModel) {
     val visible = vm.visibleSearchResults
     val counts = visible.groupingBy { vm.searchLanguages[it.id] ?: Language.OTHER }.eachCount()
     val present = counts.keys.sortedWith(compareBy<String>({ it == Language.OTHER }, { -(counts[it] ?: 0) }))
+    // English + Hindi (Settings' languages) together, picked when search opens.
+    val mine = vm.settings.searchLanguages
+    val mineCount = mine.sumOf { counts[it] ?: 0 }
     // A picked language with no results left goes back to All.
-    LaunchedEffect(present) { if (vm.searchLanguage != null && vm.searchLanguage !in present) vm.searchLanguage = null }
+    LaunchedEffect(present, mineCount) {
+        val l = vm.searchLanguage
+        if (l != null && (if (l == MY_LANGUAGES) mineCount == 0 else l !in present)) vm.searchLanguage = null
+    }
     val hidden = vm.settings.hiddenLanguages.size
     if (present.size < 2 && hidden == 0) return
     val all = remember { FocusRequester() }
     val each = remember { mutableMapOf<String, FocusRequester>() }
     fun req(l: String) = each.getOrPut(l) { FocusRequester() }
-    val picked = vm.searchLanguage?.let { req(it) } ?: all
+    val mineReq = remember { FocusRequester() }
+    val picked = when (val l = vm.searchLanguage) {
+        null -> all
+        MY_LANGUAGES -> mineReq
+        else -> req(l)
+    }
     var focused by remember { mutableStateOf<String?>(null) }
     // A chip that goes away (hidden, or Show hidden) hands the focus to All languages.
     var refocus by remember { mutableStateOf(false) }
@@ -326,6 +338,11 @@ private fun LanguageChips(vm: MainViewModel) {
                 .focusGroup(),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
+            if (mineCount > 0 && mine.size > 1) {
+                QualityChip(mine.joinToString(" + "), mineCount, vm.searchLanguage == MY_LANGUAGES, Modifier.focusRequester(mineReq).onFocusChanged { if (it.isFocused) focused = null }) {
+                    vm.searchLanguage = MY_LANGUAGES
+                }
+            }
             QualityChip("All languages", visible.size, vm.searchLanguage == null, Modifier.focusRequester(all).onFocusChanged { if (it.isFocused) focused = null }) {
                 vm.searchLanguage = null
             }

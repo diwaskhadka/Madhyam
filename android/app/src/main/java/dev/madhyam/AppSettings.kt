@@ -81,6 +81,7 @@ class AppSettings private constructor(private val file: File) {
     val extraEpgUrls = mutableListOf<String>()
     val searchHistory = mutableListOf<String>()              // newest first
     val hiddenLanguages = mutableSetOf<String>()             // left out of search results ("German", "Other")
+    val searchLanguages = mutableSetOf("English", "Hindi")   // the search page's first language chip, picked at the start
     /** Playlist id → user agent sent for its downloads and streams ("" = the default). */
     val sourceUserAgent = mutableMapOf<Int, String>()
     var liveFormat by mutableStateOf("Auto")                 // Auto | TS | HLS (Xtream live streams)
@@ -196,6 +197,7 @@ class AppSettings private constructor(private val file: File) {
             .put("extraEpgUrls", JSONArray(extraEpgUrls))
             .put("searchHistory", JSONArray(searchHistory))
             .put("hiddenLanguages", JSONArray(hiddenLanguages.sorted()))
+            .put("searchLanguages", JSONArray(searchLanguages.toList()))
             .put("sourceUserAgent", JSONObject().apply { for ((k, v) in sourceUserAgent) if (v.isNotBlank()) put(k.toString(), v) })
             .put("liveFormat", liveFormat)
             .put("bufferMs", bufferMs)
@@ -289,6 +291,10 @@ class AppSettings private constructor(private val file: File) {
             o.optJSONArray("searchHistory")?.let { a -> for (i in 0 until a.length()) searchHistory += a.getString(i) }
             hiddenLanguages.clear()
             o.optJSONArray("hiddenLanguages")?.let { a -> for (i in 0 until a.length()) hiddenLanguages += a.getString(i) }
+            o.optJSONArray("searchLanguages")?.let { a ->
+                searchLanguages.clear()
+                for (i in 0 until a.length()) searchLanguages += a.getString(i)
+            }
             o.optJSONObject("sourceUserAgent")?.let { m -> for (k in m.keys()) k.toIntOrNull()?.let { sourceUserAgent[it] = m.getString(k) } }
             liveFormat = o.optString("liveFormat", liveFormat)
             bufferMs = o.optInt("bufferMs", bufferMs)

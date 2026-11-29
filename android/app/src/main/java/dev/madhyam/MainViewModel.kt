@@ -56,6 +56,9 @@ data class HomeData(
 /** A row of the category panel; [isAll] is the synthetic "All" entry (group = null). */
 data class Category(val name: String, val count: Int, val isAll: Boolean = false)
 
+/** The search page's first language chip: the languages in [AppSettings.searchLanguages] together. */
+const val MY_LANGUAGES = "#mine"
+
 class MainViewModel(app: Application) : AndroidViewModel(app) {
     private val repo = (app as App).repo
     val settings: AppSettings = repo.settings
@@ -741,8 +744,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     var searchLanguages by mutableStateOf<Map<String, String>>(emptyMap())
         private set
 
-    /** The language chip picked over the results; null = All. */
-    var searchLanguage by mutableStateOf<String?>(null)
+    /** The language chip picked over the results; null = All, [MY_LANGUAGES] = English + Hindi (the start). */
+    var searchLanguage by mutableStateOf<String?>(MY_LANGUAGES)
 
     /** [searchResults] without the languages hidden from search (hold OK on a language chip). */
     val visibleSearchResults: List<Item>
@@ -758,7 +761,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         get() {
             val visible = visibleSearchResults
             val l = searchLanguage ?: return visible
-            return visible.filter { searchLanguages[it.id] == l }.ifEmpty { visible }
+            val mine = settings.searchLanguages
+            return visible.filter { if (l == MY_LANGUAGES) searchLanguages[it.id] in mine else searchLanguages[it.id] == l }.ifEmpty { visible }
         }
 
     /** [languageSearchResults] narrowed to the picked quality chip (all of them when it has none left). */
@@ -791,7 +795,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         searchQualities = emptyMap()
         searchQuality = null
         searchLanguages = emptyMap()
-        searchLanguage = null
+        searchLanguage = MY_LANGUAGES
         searchOpen = true
     }
 
