@@ -56,6 +56,9 @@ data class HomeData(
 /** A row of the category panel; [isAll] is the synthetic "All" entry (group = null). */
 data class Category(val name: String, val count: Int, val isAll: Boolean = false)
 
+/** The search page's first language chip: the languages in [AppSettings.searchLanguages] together. */
+const val MY_LANGUAGES = "#mine"
+
 class MainViewModel(app: Application) : AndroidViewModel(app) {
     private val repo = (app as App).repo
     val settings: AppSettings = repo.settings
@@ -737,13 +740,47 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     /** The quality chip picked over the results; null = All. */
     var searchQuality by mutableStateOf<Quality?>(null)
 
-    /** [searchResults] narrowed to the picked quality chip (all of them when it has none left). */
+    /** Each result's language, guessed from its category and name tags (see [Language]). */
+    var searchLanguages by mutableStateOf<Map<String, String>>(emptyMap())
+        private set
+
+    /** The language chip picked over the results; null = All, [MY_LANGUAGES] = English + Hindi (the start). */
+    var searchLanguage by mutableStateOf<String?>(MY_LANGUAGES)
+
+    /** [searchResults] without the languages hidden from search (hold OK on a language chip). */
+    val visibleSearchResults: List<Item>
+        get() {
+            @Suppress("UNUSED_EXPRESSION") settingsVersion
+            val hidden = settings.hiddenLanguages
+            if (hidden.isEmpty()) return searchResults
+            return searchResults.filter { searchLanguages[it.id] !in hidden }
+        }
+
+    /** [visibleSearchResults] narrowed to the picked language chip (all of them when it has none left). */
+    val languageSearchResults: List<Item>
+        get() {
+            val visible = visibleSearchResults
+            val l = searchLanguage ?: return visible
+            val mine = settings.searchLanguages
+            return visible.filter { if (l == MY_LANGUAGES) searchLanguages[it.id] in mine else searchLanguages[it.id] == l }.ifEmpty { visible }
+        }
+
+    /** [languageSearchResults] narrowed to the picked quality chip (all of them when it has none left). */
     val shownSearchResults: List<Item>
         get() {
-            val q = searchQuality ?: return searchResults
-            val hits = searchResults.filter { searchQualities[it.id] == q }
-            return hits.ifEmpty { searchResults }
+            val byLanguage = languageSearchResults
+            val q = searchQuality ?: return byLanguage
+            return byLanguage.filter { searchQualities[it.id] == q }.ifEmpty { byLanguage }
         }
+
+    /** Leave [language] out of search results from now on. */
+    fun hideLanguage(language: String) {
+        if (searchLanguage == language) searchLanguage = null
+        changeSettings { hiddenLanguages += language }
+    }
+
+    /** Show every hidden language in search results again. */
+    fun showHiddenLanguages() = changeSettings { hiddenLanguages.clear() }
 
     /** The text [searchResults] are for, so "No results" doesn't flash while typing. */
     var searchedFor by mutableStateOf("")
@@ -757,6 +794,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         searchResults = emptyList()
         searchQualities = emptyMap()
         searchQuality = null
+        searchLanguages = emptyMap()
+        searchLanguage = MY_LANGUAGES
         searchOpen = true
     }
 
@@ -772,7 +811,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         searchJob = viewModelScope.launch {
             delay(300)
             val hits = if (searchScoped) sectionHits(q) else searchHits(q)
-            searchQualities = withContext(Dispatchers.Default) { hits.associate { it.id to Quality.of(it) } }
+            val (qualities, languages) = withContext(Dispatchers.Default) {
+                hits.associate { it.id to Quality.of(it) } to hits.associate { it.id to Language.of(it) }
+            }
+            searchQualities = qualities
+            searchLanguages = languages
             searchResults = hits
             searchedFor = q
             fetchNowNext(hits.take(300))
