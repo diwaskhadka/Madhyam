@@ -519,6 +519,13 @@ private fun CategoriesPage(vm: MainViewModel) {
                 listOf("provider" to "Provider order", "name_asc" to "A to Z", "name_desc" to "Z to A"),
             ) { vm.setCategoryOrder(orderKey, it) }
         }
+        if (vm.settingsVersion.let { vm.settings.keepRules.isNotEmpty() }) {
+            item {
+                SwitchRow("Hide new categories too", "After a refresh, in the groups that Keep only… hid", vm.settings.keepRulesHideNew) {
+                    vm.changeSettings { keepRulesHideNew = it }
+                }
+            }
+        }
         val list = groups
         when {
             list == null -> item { Text("Loading categories…", color = Muted, modifier = Modifier.padding(12.dp)) }

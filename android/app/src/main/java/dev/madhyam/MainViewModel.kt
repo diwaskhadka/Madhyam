@@ -53,6 +53,9 @@ data class HomeData(
     val loaded: Boolean = false,
 )
 
+/** Where Undo is, after a hide. */
+private const val UNDO_HINT = "Hold OK on a category to undo."
+
 /** A row of the category panel; [isAll] is the synthetic "All" entry (group = null). */
 data class Category(val name: String, val count: Int, val isAll: Boolean = false)
 
@@ -341,10 +344,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun refreshSource(s: Source) = task("Refreshing ${s.name}…") {
-        repo.refresh(s.id)
+        val hid = hidingNewCategories(s.id) { repo.refresh(s.id) }
         sources = repo.sources()
         if (s.id == source?.id) reloadSection()
-        message = "${s.name} is up to date."
+        message = "${s.name} is up to date." + if (hid > 0) " Hid ${categoryCount(hid, "new ")}." else ""
     }
 
     fun refreshGuide(s: Source) = task("Downloading the guide for ${s.name}…") {
@@ -355,7 +358,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun updateSource(s: Source, name: String, location: String?, server: String?, user: String?, pass: String?) =
         task("Saving ${s.name}…") {
-            repo.updateSource(s.id, name, location, server, user, pass)
+            hidingNewCategories(s.id) { repo.updateSource(s.id, name, location, server, user, pass) }
             sources = repo.sources()
             sources.firstOrNull { it.id == source?.id }?.let { source = it }
             reloadSection()
@@ -366,6 +369,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         repo.removeSource(s.id)
         if (settings.freeTvSourceId == s.id) changeSettings { freeTvSourceId = null }
         settings.hiddenCategories.keys.removeAll { it.startsWith("${s.id}:") }
+        settings.keepRules.keys.removeAll { it.startsWith("${s.id}:") }
+        settings.hideUndo = settings.hideUndo?.takeIf { u -> (u.hid.keys + u.shown.keys).none { it.startsWith("${s.id}:") } }
         settings.save()
         sources = repo.sources()
         if (source?.id == s.id) {
@@ -390,10 +395,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     suspend fun groupsOf(s: Source, kind: String, field: String? = null): List<Group> = repo.groups(s.id, kind, field)
 
     fun setHidden(s: Source, kind: String, name: String, hidden: Boolean) {
-        changeSettings {
-            val set = hidden(s.id, kind)
-            if (hidden) set.add(name) else set.remove(name)
-        }
+        val change = mapOf(AppSettings.hiddenKey(s.id, kind) to setOf(name))
+        if (hidden) changeHidden(hide = change) else changeHidden(show = change)
         if (s.id == source?.id) reloadSection()
     }
 
@@ -1016,7 +1019,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun showOptions(c: Category) {
-        if (!c.isAll) optionsCategory = c
+        optionsCategory = c
     }
 
     fun closeOptions() {
@@ -1092,7 +1095,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun hideCategory(name: String) {
         setCategoriesHidden(hide = listOf(name))
-        message = "Hidden $name. Bring it back with hold OK › Show and hide categories."
+        message = "Hidden $name. $UNDO_HINT"
     }
 
     /**
@@ -1103,16 +1106,53 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
      */
     fun setCategoriesHidden(hide: Collection<String> = emptyList(), show: Collection<String> = emptyList()) {
         val src = source ?: return
-        val key = kindKey ?: return
-        val sec = section
-        if (sec.kind == null || (hide.isEmpty() && show.isEmpty())) return
-        val gone = hide.toSet()
+        val key = AppSettings.hiddenKey(src.id, kindKey ?: return)
+        if (hide.isEmpty() && show.isEmpty()) return
+        changeHidden(mapOf(key to hide.toSet()), mapOf(key to show.toSet()))
+        categoriesChanged(hide.toSet())
+    }
+
+    /** Hide and show categories ("source:kind" → names) and remember what really changed, for Undo. */
+    private fun changeHidden(
+        hide: Map<String, Set<String>> = emptyMap(),
+        show: Map<String, Set<String>> = emptyMap(),
+        rules: Map<String, KeepRule> = emptyMap(),
+    ) = changeSettings {
+        val hid = hide.mapValues { (k, v) -> v - hiddenCategories[k].orEmpty() }.filterValues { it.isNotEmpty() }
+        val shown = show.mapValues { (k, v) -> v intersect hiddenCategories[k].orEmpty() }.filterValues { it.isNotEmpty() }
+        if (hid.isNotEmpty() || shown.isNotEmpty()) hideUndo = HideUndo(hid, shown, keepRules.toMap())
+        hid.forEach { (k, v) -> hiddenCategories.getOrPut(k) { mutableSetOf() } += v }
+        shown.forEach { (k, v) -> hiddenCategories[k]?.removeAll(v) }
+        keepRules += rules
+    }
+
+    /** Take back the last hide or show, in every section it changed. */
+    fun undoHide() {
+        val undo = settings.hideUndo ?: return
         changeSettings {
-            hidden(src.id, key).apply {
-                addAll(gone)
-                removeAll(show.toSet())
-            }
+            undo.hid.forEach { (k, v) -> hiddenCategories[k]?.removeAll(v) }
+            undo.shown.forEach { (k, v) -> hiddenCategories.getOrPut(k) { mutableSetOf() } += v }
+            keepRules.clear()
+            keepRules += undo.rules
+            hideUndo = null
         }
+        val back = undo.hid.values.sumOf { it.size }
+        val away = undo.shown.values.sumOf { it.size }
+        message = "Undone: " + listOfNotNull(
+            if (back > 0) "${categoryCount(back)} back" else null,
+            if (away > 0) "${categoryCount(away)} hidden again" else null,
+        ).joinToString(", ") + "."
+        val key = AppSettings.hiddenKey(source?.id ?: return, kindKey ?: return)
+        if (key in undo.hid || key in undo.shown) categoriesChanged(undo.shown[key].orEmpty())
+    }
+
+    private fun categoryCount(n: Int, what: String = "") = if (n == 1) "1 ${what}category" else "$n ${what}categories"
+
+    /** The category column after [gone] were hidden (see [setCategoriesHidden]) or others came back. */
+    private fun categoriesChanged(gone: Set<String>) {
+        val src = source ?: return
+        val sec = section
+        if (sec.kind == null) return
         val cats = categories
         val here = cats.indexOfFirst { if (it.isAll) group == null else it.name == group }.coerceAtLeast(0)
         val stay = cats.filter { it.isAll || it.name !in gone }
@@ -1128,6 +1168,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             categories = stay
             // Then the counts ("All" drops what was hidden) and the categories shown again.
             categories = buildCategories(src, sec)
+            // "All …" lists what is hidden now, not what was when it was opened.
+            if (group == null && pendingCategory == null) {
+                itemsJob?.cancel()
+                itemsJob = viewModelScope.launch { loadGroup(null) }
+            }
         }
     }
 
@@ -1153,12 +1198,81 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun applyCategoryChoice(hide: Collection<String>, show: Collection<String>) {
         editingCategories = false
         setCategoriesHidden(hide, show)
-        fun n(k: Int) = if (k == 1) "1 category" else "$k categories"
         message = when {
-            hide.isNotEmpty() && show.isNotEmpty() -> "Hid ${n(hide.size)}, showing ${n(show.size)} again."
-            hide.isNotEmpty() -> "Hid ${n(hide.size)}."
-            else -> "Showing ${n(show.size)} again."
+            hide.isNotEmpty() && show.isNotEmpty() -> "Hid ${categoryCount(hide.size)}, showing ${categoryCount(show.size)} again."
+            hide.isNotEmpty() -> "Hid ${categoryCount(hide.size)}. $UNDO_HINT"
+            else -> "Showing ${categoryCount(show.size)} again."
         }
+    }
+
+    /** The group of a category in the list now (its "US|"), or null when it is alone or has none. */
+    fun shownGroupOf(name: String): CategoryGroup? =
+        CategoryGroups.rows(categories.filter { !it.isAll }.map { Group(it.name, it.count) })
+            .firstOrNull { g -> g.key != CategoryGroups.OTHER && g.categories.size > 1 && g.categories.any { it.name == name } }
+
+    // ------------------------------------------------------------ keep only
+
+    /** The Keep only dialog is open. */
+    var keepingOnly by mutableStateOf(false)
+
+    /** One section in the Keep only dialog, with the language and the group of each category. */
+    class KeepSection(val section: Section, val key: String, val byLanguage: Map<String, String>, val byGroup: Map<String, String>) {
+        fun keys(language: Boolean) = if (language) byLanguage else byGroup
+    }
+
+    /** Live TV, Movies and Series of the current playlist (those it has). */
+    suspend fun keepSections(): List<KeepSection> {
+        val src = source ?: return emptyList()
+        return Section.entries.mapNotNull { s ->
+            val kind = s.kind ?: return@mapNotNull null
+            val country = s == Section.Live && liveGroupBy == "country"
+            val names = repo.groups(src.id, kind, if (country) FreeTv.COUNTRY_FIELD else null).map { it.name }
+            if (names.isEmpty()) return@mapNotNull null
+            withContext(Dispatchers.Default) {
+                KeepSection(
+                    s, AppSettings.hiddenKey(src.id, if (country) "live:country" else kind),
+                    CategoryGroups.keys(names, byLanguage = true), CategoryGroups.keys(names, byLanguage = false),
+                )
+            }
+        }
+    }
+
+    /** What Keep only would still hide in a section: categories outside [keep] that show now. */
+    fun keepOnlyHides(s: KeepSection, byLanguage: Boolean, keep: Set<String>): Set<String> {
+        val hidden = settings.hiddenCategories[s.key].orEmpty()
+        return s.keys(byLanguage).filter { (name, key) -> key !in keep && name !in hidden }.keys
+    }
+
+    /** Hide everything outside [keep] in [sections]. What was hidden before stays hidden. */
+    fun keepOnly(sections: List<KeepSection>, byLanguage: Boolean, keep: Set<String>) {
+        keepingOnly = false
+        if (keep.isEmpty()) return
+        val hide = sections.associate { it.key to keepOnlyHides(it, byLanguage, keep) }
+        changeHidden(hide, rules = sections.associate { it.key to KeepRule(byLanguage, it.keys(byLanguage).values.toSet() - keep) })
+        val hid = sections.filter { hide.getValue(it.key).isNotEmpty() }
+        message = if (hid.isEmpty()) "Nothing more to hide."
+        else "Hid ${hid.joinToString(", ") { "${hide.getValue(it.key).size} in ${it.section.label}" }}. $UNDO_HINT"
+        val here = AppSettings.hiddenKey(source?.id ?: return, kindKey ?: return)
+        hide[here]?.takeIf { it.isNotEmpty() }?.let { categoriesChanged(it) }
+    }
+
+    /** Runs [refresh], then hides the categories it added to groups Keep only hid; how many. */
+    private suspend fun hidingNewCategories(source: Int, refresh: suspend () -> Unit): Int {
+        val rules = if (settings.keepRulesHideNew) settings.keepRules.filterKeys { it.startsWith("$source:") } else emptyMap()
+        suspend fun names(key: String): Set<String> {
+            val kind = key.substringAfter(':')
+            return repo.groups(source, kind.substringBefore(':'), if (kind == "live:country") FreeTv.COUNTRY_FIELD else null).map { it.name }.toSet()
+        }
+        val before = rules.mapValues { names(it.key) }
+        refresh()
+        val new = rules.mapValues { (key, rule) ->
+            val after = names(key)
+            val hidden = settings.hiddenCategories[key].orEmpty().toSet()
+            withContext(Dispatchers.Default) { CategoryGroups.newToHide(before.getValue(key), after, hidden, rule) }
+        }.filterValues { it.isNotEmpty() }
+        // Not a hide of the user's: Undo keeps taking back the last one of those.
+        if (new.isNotEmpty()) changeSettings { new.forEach { (k, v) -> hiddenCategories.getOrPut(k) { mutableSetOf() } += v } }
+        return new.values.sumOf { it.size }
     }
 
     fun categoryIsLockedSetting(name: String): Boolean {
