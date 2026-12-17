@@ -307,7 +307,7 @@ private fun CategoryRow(vm: MainViewModel, c: Category, modifier: Modifier = Mod
                 }
             }
         },
-        onLongClick = if (c.isAll) null else ({ vm.showOptions(c) }),
+        onLongClick = { vm.showOptions(c) },
         // Resting the focus on a category shows its contents, as on most TV apps (passing over
         // categories with Down loads nothing).
         modifier = modifier.onFocusChanged { if (it.isFocused) vm.previewCategory(c) },

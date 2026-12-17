@@ -62,6 +62,10 @@ class AppSettings private constructor(private val file: File) {
     // --------------------------------------------------------- categories
     /** "source:kind" (or "source:live:country") → hidden category names. */
     val hiddenCategories = mutableMapOf<String, MutableSet<String>>()
+    /** Same keys → what Keep only hid there, for the categories a refresh adds. */
+    val keepRules = mutableMapOf<String, KeepRule>()
+    var keepRulesHideNew by mutableStateOf(true)             // hide new categories of the groups Keep only hid
+    var hideUndo by mutableStateOf<HideUndo?>(null)          // the last hide or show, also after a restart
 
     // ------------------------------------------------------------ free tv
     var freeTvSourceId by mutableStateOf<Int?>(null)
@@ -188,6 +192,9 @@ class AppSettings private constructor(private val file: File) {
             .put("hiddenCategories", JSONObject().apply {
                 for ((k, v) in hiddenCategories) if (v.isNotEmpty()) put(k, JSONArray(v.sorted()))
             })
+            .put("keepRules", rulesToJson(keepRules))
+            .put("keepRulesHideNew", keepRulesHideNew)
+            .put("hideUndo", hideUndo?.let { JSONObject().put("hid", setsToJson(it.hid)).put("shown", setsToJson(it.shown)).put("rules", rulesToJson(it.rules)) })
             .put("theme", theme)
             .put("customColor", customColor)
             .put("customLight", customLight)
@@ -280,6 +287,13 @@ class AppSettings private constructor(private val file: File) {
                     hiddenCategories[k] = (0 until a.length()).map { a.getString(it) }.toMutableSet()
                 }
             }
+            keepRules.clear()
+            keepRules.putAll(rulesFromJson(o.optJSONObject("keepRules")))
+            keepRulesHideNew = o.optBoolean("keepRulesHideNew", keepRulesHideNew)
+            hideUndo = o.optJSONObject("hideUndo")?.let { u ->
+                fun sets(k: String) = mutableMapOf<String, MutableSet<String>>().also { setsFromJson(u.optJSONObject(k), it) }
+                HideUndo(sets("hid"), sets("shown"), rulesFromJson(u.optJSONObject("rules")))
+            }
             theme = o.optString("theme", theme)
             customColor = o.optString("customColor", customColor)
             customLight = o.optBoolean("customLight", customLight)
@@ -332,6 +346,19 @@ class AppSettings private constructor(private val file: File) {
 
         private fun setsToJson(m: Map<String, Set<String>>) = JSONObject().apply {
             for ((k, v) in m) if (v.isNotEmpty()) put(k, JSONArray(v.sorted()))
+        }
+
+        private fun rulesToJson(m: Map<String, KeepRule>) = JSONObject().apply {
+            for ((k, r) in m) put(k, JSONObject().put("byLanguage", r.byLanguage).put("hid", JSONArray(r.hid.sorted())))
+        }
+
+        private fun rulesFromJson(o: JSONObject?): Map<String, KeepRule> = buildMap {
+            o ?: return@buildMap
+            for (k in o.keys()) {
+                val r = o.optJSONObject(k) ?: continue
+                val a = r.optJSONArray("hid") ?: continue
+                put(k, KeepRule(r.optBoolean("byLanguage"), (0 until a.length()).map { a.getString(it) }.toSet()))
+            }
         }
 
         private fun setsFromJson(o: JSONObject?, into: MutableMap<String, MutableSet<String>>) {

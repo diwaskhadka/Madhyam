@@ -177,6 +177,7 @@ fun MainShell(vm: MainViewModel) {
     // After the search page, so its window opens on top of that one.
     OptionsDialog(vm)
     CategoryVisibilityDialog(vm)
+    KeepOnlyDialog(vm)
     // Last, so it runs before every other Back while items are being ticked.
     BackHandler(enabled = vm.selecting) { vm.stopSelecting() }
 }
