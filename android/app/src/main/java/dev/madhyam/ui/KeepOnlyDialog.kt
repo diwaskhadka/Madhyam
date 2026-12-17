@@ -51,8 +51,10 @@ fun KeepOnlyDialog(vm: MainViewModel) {
     var sections by remember { mutableStateOf<List<MainViewModel.KeepSection>?>(null) }
     var byLanguage by remember { mutableStateOf(true) }
     var everywhere by remember { mutableStateOf(false) }
-    // The languages of the search page to start with, and Other: what can't be told is not hidden unasked.
-    var languages by remember { mutableStateOf(vm.settings.searchLanguages + CategoryGroups.OTHER) }
+    // To start with: the languages of the search page, Nepali (often a single category, which would
+    // be last in the list and hidden unnoticed) and Other (what can't be told is not hidden unasked).
+    // They are the first rows.
+    var languages by remember { mutableStateOf(vm.settings.searchLanguages + "Nepali" + CategoryGroups.OTHER) }
     var groups by remember { mutableStateOf(emptySet<String>()) }
     val firstRow = remember { FocusRequester() }
     val buttons = remember { FocusRequester() }

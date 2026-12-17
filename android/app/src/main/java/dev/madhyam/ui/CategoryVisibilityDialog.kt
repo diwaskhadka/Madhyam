@@ -59,7 +59,7 @@ private class VisibilityRow(val group: CategoryGroup, val category: Group? = nul
  * Hold OK on a category › Show and hide categories: every category of the page, hidden ones too,
  * in one row per prefix ("US", "UK"…). OK ticks a whole group; Right opens it to tick single
  * categories, Left closes it. Hide N hides the ticked ones that show, Show N brings back the
- * ticked hidden ones. Up from the first row reaches the buttons; Up from them wraps to the last.
+ * ticked hidden ones. Back from the list, or Up from the first row, reaches the buttons.
  */
 @Composable
 fun CategoryVisibilityDialog(vm: MainViewModel) {
@@ -72,6 +72,7 @@ fun CategoryVisibilityDialog(vm: MainViewModel) {
     var closing by remember { mutableStateOf<String?>(null) }
     val firstRow = remember { FocusRequester() }
     val buttons = remember { FocusRequester() }
+    val showButton = remember { FocusRequester() }
     val list = rememberLazyListState()
     val wrap = rememberWrap()
     // Opened with OK: the release of that key must not tick the first row.
@@ -96,7 +97,16 @@ fun CategoryVisibilityDialog(vm: MainViewModel) {
         }
     }
 
-    Dialog(onDismissRequest = { vm.editingCategories = false }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+    // With something ticked, Back in the list goes to Hide and Show first (the top can be 70 rows away).
+    var inList by remember { mutableStateOf(false) }
+    fun back() {
+        if (inList && ticked.isNotEmpty()) {
+            runCatching { (if (toHide.isEmpty()) showButton else buttons).requestFocus() }
+        } else {
+            vm.editingCategories = false
+        }
+    }
+    Dialog(onDismissRequest = { back() }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Column(
             Modifier.width(640.dp).background(Panel, RoundedCornerShape(16.dp)).padding(20.dp)
                 .onPreviewKeyEvent {
@@ -107,7 +117,8 @@ fun CategoryVisibilityDialog(vm: MainViewModel) {
         ) {
             Text("Show and hide categories", fontSize = 20.sp)
             Text(
-                (if (flat) "OK ticks" else "OK ticks a whole group · Right opens it, Left closes it") + " · Up for the buttons · ${ticked.size} ticked",
+                (if (flat) "OK ticks" else "OK ticks a whole group · Right opens it, Left closes it") +
+                    if (ticked.isEmpty()) " · Back closes" else " · ${ticked.size} ticked: Back for the buttons",
                 color = Muted, fontSize = 12.sp,
             )
             // The buttons are the top of the column: Up from them wraps to the last row.
@@ -126,7 +137,10 @@ fun CategoryVisibilityDialog(vm: MainViewModel) {
                     onClick = { if (armed && toHide.isNotEmpty()) vm.applyCategoryChoice(toHide, emptyList()) },
                     modifier = Modifier.focusRequester(buttons),
                 ) { Text("Hide ${toHide.size}") }
-                Button(onClick = { if (armed && toShow.isNotEmpty()) vm.applyCategoryChoice(emptyList(), toShow) }) {
+                Button(
+                    onClick = { if (armed && toShow.isNotEmpty()) vm.applyCategoryChoice(emptyList(), toShow) },
+                    modifier = Modifier.focusRequester(showButton),
+                ) {
                     Text("Show ${toShow.size}")
                 }
                 Button(onClick = {
@@ -147,7 +161,7 @@ fun CategoryVisibilityDialog(vm: MainViewModel) {
             }
             if (groups == null) Text("Loading categories…", color = Muted, fontSize = 14.sp)
             LazyColumn(
-                Modifier.heightIn(max = 380.dp).wrapColumn(
+                Modifier.heightIn(max = 380.dp).onFocusChanged { inList = it.hasFocus }.wrapColumn(
                     onTop = { runCatching { buttons.requestFocus() } },
                     onBottom = { wrap.focus { list.scrollToItem(0); 0 } },
                 ),
@@ -208,7 +222,7 @@ fun CategoryVisibilityDialog(vm: MainViewModel) {
                                 color = if (away == names.size) RowMuted else Color.Unspecified,
                             )
                         },
-                        supportingContent = if (c != null || row.group.languages == "$key ${names.size}") null else {
+                        supportingContent = if (c != null || row.group.languages.isEmpty() || row.group.languages == "$key ${names.size}") null else {
                             { Text(row.group.languages, color = RowMuted, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) }
                         },
                         trailingContent = {

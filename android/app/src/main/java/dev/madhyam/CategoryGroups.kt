@@ -7,7 +7,7 @@ data class CategoryGroup(val key: String, val categories: List<Group>) {
     /** "English 84 · Spanish 1": what is really inside ("UK|" also holds Ukraine). */
     val languages: String = categories.groupingBy { Language.ofCategory(it.name) }.eachCount()
         .entries.sortedByDescending { it.value }
-        .let { l -> l.take(3).joinToString(" · ") { "${it.key} ${it.value}" } + if (l.size > 3) " · …" else "" }
+        .let { l -> if (l.singleOrNull()?.key == Language.OTHER) "" else l.take(3).joinToString(" · ") { "${it.key} ${it.value}" } + if (l.size > 3) " · …" else "" }
 }
 
 /**

@@ -245,8 +245,28 @@ fun CategoryPanel(vm: MainViewModel, modifier: Modifier = Modifier) {
             if (vm.focusCategories) {
                 withFrameNanos { }
                 withFrameNanos { }
+                // The next category after a hidden group can be far down.
+                if (list.layoutInfo.visibleItemsInfo.none { it.index == selectedIndex }) {
+                    list.scrollToItem((selectedIndex - 3).coerceAtLeast(0))
+                    withFrameNanos { }
+                }
                 runCatching { current.requestFocus() }
                 vm.focusCategories = false
+            }
+        }
+        // Hiding or showing hundreds of rows above the chosen category: scroll along with it, here
+        // in the composition so that the rows below already see it. The list finds a moved row again
+        // only about 100 places away; further than that the focused row was dropped and the focus
+        // fell to the menu.
+        val before = remember { arrayOf(vm.categories) }
+        if (before[0] !== vm.categories) {
+            val c = vm.categories.getOrNull(selectedIndex)
+            val was = if (c == null) -1 else before[0].indexOfFirst { it.isAll == c.isAll && it.name == c.name }
+            before[0] = vm.categories
+            if (was >= 0 && was != selectedIndex) {
+                androidx.compose.runtime.snapshots.Snapshot.withoutReadObservation {
+                    list.requestScrollToItem((selectedIndex - was + list.firstVisibleItemIndex).coerceAtLeast(0), list.firstVisibleItemScrollOffset)
+                }
             }
         }
         LazyColumn(
