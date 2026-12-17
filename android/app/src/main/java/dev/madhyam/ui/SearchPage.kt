@@ -10,6 +10,8 @@ import android.speech.SpeechRecognizer
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -67,7 +69,9 @@ import androidx.tv.material3.ClickableSurfaceDefaults
 import androidx.tv.material3.Icon
 import androidx.tv.material3.Surface
 import androidx.tv.material3.Text
+import dev.madhyam.MY_LANGUAGES
 import dev.madhyam.MainViewModel
+import dev.madhyam.Language
 import dev.madhyam.Quality
 import kotlinx.coroutines.delay
 
@@ -245,8 +249,11 @@ fun SearchPage(vm: MainViewModel) {
             when {
                 vm.query.isBlank() -> SearchHistory(vm)
                 vm.searchResults.isNotEmpty() -> {
+                    LanguageChips(vm)
                     QualityChips(vm)
-                    SearchCards(vm, vm.shownSearchResults)
+                    val visible = vm.visibleSearchResults
+                    if (visible.isEmpty()) EmptyNote("Every result is in a hidden language.")
+                    else SearchCards(vm, vm.shownSearchResults)
                 }
                 vm.searchedFor == vm.query -> EmptyNote("No results.")
             }
@@ -262,7 +269,8 @@ fun SearchPage(vm: MainViewModel) {
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
 private fun QualityChips(vm: MainViewModel) {
-    val counts = vm.searchQualities.values.groupingBy { it }.eachCount()
+    val byLanguage = vm.languageSearchResults
+    val counts = byLanguage.groupingBy { vm.searchQualities[it.id] ?: Quality.Other }.eachCount()
     val present = Quality.entries.filter { (counts[it] ?: 0) > 0 }
     // A picked quality with no results left goes back to All.
     LaunchedEffect(present) { if (vm.searchQuality != null && vm.searchQuality !in present) vm.searchQuality = null }
@@ -278,16 +286,98 @@ private fun QualityChips(vm: MainViewModel) {
             .focusGroup(),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        QualityChip("All", vm.searchResults.size, vm.searchQuality == null, Modifier.focusRequester(all)) { vm.searchQuality = null }
+        QualityChip("All", byLanguage.size, vm.searchQuality == null, Modifier.focusRequester(all)) { vm.searchQuality = null }
         for (q in present) QualityChip(q.label, counts[q] ?: 0, vm.searchQuality == q, Modifier.focusRequester(each.getValue(q))) { vm.searchQuality = q }
     }
 }
 
+/**
+ * All languages · English · German … over the results, most results first, with counts. Moving
+ * onto a chip filters at once; hold OK on a language to leave it out of search from now on, and
+ * Show N hidden brings them all back.
+ */
+@OptIn(ExperimentalComposeUiApi::class)
 @Composable
-private fun QualityChip(label: String, count: Int, on: Boolean, modifier: Modifier, pick: () -> Unit) {
+private fun LanguageChips(vm: MainViewModel) {
+    @Suppress("UNUSED_EXPRESSION") vm.settingsVersion
+    val visible = vm.visibleSearchResults
+    val counts = visible.groupingBy { vm.searchLanguages[it.id] ?: Language.OTHER }.eachCount()
+    val present = counts.keys.sortedWith(compareBy<String>({ it == Language.OTHER }, { -(counts[it] ?: 0) }))
+    // English + Hindi (Settings' languages) together, picked when search opens.
+    val mine = vm.settings.searchLanguages
+    val mineCount = mine.sumOf { counts[it] ?: 0 }
+    // A picked language with no results left goes back to All.
+    LaunchedEffect(present, mineCount) {
+        val l = vm.searchLanguage
+        if (l != null && (if (l == MY_LANGUAGES) mineCount == 0 else l !in present)) vm.searchLanguage = null
+    }
+    val hidden = vm.settings.hiddenLanguages.size
+    if (present.size < 2 && hidden == 0) return
+    val all = remember { FocusRequester() }
+    val each = remember { mutableMapOf<String, FocusRequester>() }
+    fun req(l: String) = each.getOrPut(l) { FocusRequester() }
+    val mineReq = remember { FocusRequester() }
+    val picked = when (val l = vm.searchLanguage) {
+        null -> all
+        MY_LANGUAGES -> mineReq
+        else -> req(l)
+    }
+    var focused by remember { mutableStateOf<String?>(null) }
+    // A chip that goes away (hidden, or Show hidden) hands the focus to All languages.
+    var refocus by remember { mutableStateOf(false) }
+    LaunchedEffect(refocus) {
+        if (refocus) {
+            runCatching { all.requestFocus() }
+            refocus = false
+        }
+    }
+    Column(Modifier.padding(start = 88.dp, bottom = 8.dp)) {
+        Row(
+            Modifier.horizontalScroll(rememberScrollState())
+                .focusProperties { enter = { picked } }
+                .focusGroup(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            if (mineCount > 0 && mine.size > 1) {
+                QualityChip(mine.joinToString(" + "), mineCount, vm.searchLanguage == MY_LANGUAGES, Modifier.focusRequester(mineReq).onFocusChanged { if (it.isFocused) focused = null }) {
+                    vm.searchLanguage = MY_LANGUAGES
+                }
+            }
+            QualityChip("All languages", visible.size, vm.searchLanguage == null, Modifier.focusRequester(all).onFocusChanged { if (it.isFocused) focused = null }) {
+                vm.searchLanguage = null
+            }
+            for (l in present) {
+                QualityChip(
+                    l, counts[l] ?: 0, vm.searchLanguage == l,
+                    Modifier.focusRequester(req(l)).onFocusChanged { if (it.isFocused) focused = l else if (focused == l) focused = null },
+                    onLongClick = { vm.hideLanguage(l); refocus = true },
+                ) { vm.searchLanguage = l }
+            }
+            if (hidden > 0) {
+                QualityChip("Show $hidden hidden", null, false, Modifier, pickOnFocus = false) { vm.showHiddenLanguages(); refocus = true }
+            }
+        }
+        Text(
+            focused?.let { "Hold OK to hide $it from search" } ?: "",
+            color = Muted, fontSize = 12.sp, maxLines = 1, modifier = Modifier.padding(top = 4.dp).height(16.dp),
+        )
+    }
+}
+
+@Composable
+private fun QualityChip(
+    label: String,
+    count: Int?,
+    on: Boolean,
+    modifier: Modifier,
+    onLongClick: (() -> Unit)? = null,
+    pickOnFocus: Boolean = true,
+    pick: () -> Unit,
+) {
     Surface(
         onClick = pick,
-        modifier = modifier.onFocusChanged { if (it.isFocused) pick() },
+        onLongClick = onLongClick,
+        modifier = modifier.onFocusChanged { if (it.isFocused && pickOnFocus) pick() },
         shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(16.dp)),
         colors = ClickableSurfaceDefaults.colors(
             containerColor = if (on) Accent else Panel,
@@ -297,7 +387,7 @@ private fun QualityChip(label: String, count: Int, on: Boolean, modifier: Modifi
         ),
         scale = ClickableSurfaceDefaults.scale(focusedScale = 1f),
     ) {
-        Text("$label  $count", fontSize = 13.sp, maxLines = 1, modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp))
+        Text(if (count == null) label else "$label  $count", fontSize = 13.sp, maxLines = 1, modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp))
     }
 }
 
