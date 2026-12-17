@@ -24,6 +24,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.tv.material3.ListItem
 import androidx.tv.material3.Text
 import dev.madhyam.Category
+import dev.madhyam.CategoryGroup
 import dev.madhyam.Item
 import dev.madhyam.MainViewModel
 import dev.madhyam.Section
@@ -37,7 +38,10 @@ fun OptionsDialog(vm: MainViewModel) {
     when {
         item != null && vm.selecting -> OptionsList("${vm.selectedCount} selected", selectionOptions(vm, item), vm::closeOptions)
         item != null -> OptionsList(item.displayName(vm.settings.stripPrefixes), itemOptions(vm, item), vm::closeOptions)
-        category != null -> OptionsList(category.name, categoryOptions(vm, category), vm::closeOptions)
+        category != null -> {
+            val group = remember(category) { if (category.isAll) null else vm.shownGroupOf(category.name) }
+            OptionsList(category.name, categoryOptions(vm, category, group), vm::closeOptions)
+        }
     }
 }
 
@@ -75,10 +79,16 @@ private fun selectionOptions(vm: MainViewModel, item: Item): List<Pair<String, (
     add("Stop selecting" to { vm.stopSelecting() })
 }
 
-private fun categoryOptions(vm: MainViewModel, c: Category): List<Pair<String, () -> Unit>> = buildList {
-    add("Hide category" to { vm.hideCategory(c.name) })
+/** The first one is picked when the menu opens, so it must change nothing by itself. */
+private fun categoryOptions(vm: MainViewModel, c: Category, group: CategoryGroup?): List<Pair<String, () -> Unit>> = buildList {
     add("Show and hide categories…" to { vm.editingCategories = true })
-    if (vm.parentalActive) {
+    if (!c.isAll) add("Hide category" to { vm.hideCategory(c.name) })
+    if (group != null) {
+        add("Hide all ${group.key} categories (${group.categories.size})" to { vm.applyCategoryChoice(group.categories.map { it.name }, emptyList()) })
+    }
+    add("Keep only…" to { vm.keepingOnly = true })
+    vm.settings.hideUndo?.let { u -> add(u.label to { vm.undoHide() }) }
+    if (vm.parentalActive && !c.isAll) {
         add((if (vm.categoryIsLockedSetting(c.name)) "Unlock category" else "Lock category") to { vm.toggleCategoryLock(c.name) })
     }
 }

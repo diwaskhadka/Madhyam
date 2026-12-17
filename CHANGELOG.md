@@ -6,7 +6,9 @@ so. The engine (`crates/madhyam-core`) keeps its own version, given in each sect
 
 How to cut a release and how to add a platform: [docs/RELEASING.md](docs/RELEASING.md).
 
-## Unreleased
+## 1.1.1
+
+Parental controls, subtitle style like YouTube's and Buy me a coffee on every platform. Adding a playlist shows each step and how many live channels, movies and series it brought, and confirmations use the app's own look. Android TV starts in about 5 s, stops streams you leave and needs half the memory, hides unwanted categories by country or language in one go, filters search by language and quality, moves like TiviMate, offers Up next for episodes and shows what the stream is (4K, HDR, Atmos); Windows full screen is black edge to edge; Linux plays trailers in the app.
 
 ### Android TV
 - **Audio and subtitle delay right in the player's controls:** ♪ − / ♪ + and CC − / CC + sit in the row at the bottom of the video, like −10 s / +10 s. Each OK moves that delay by 0.25 s at once, with no menu to open (up to ±10 s instead of ±3 s). Like TiviMate, every option shows its current setting under it: the audio track, subtitles, both delays, speed and picture size. The Subtitles panel's Delay page has buttons too (−1 s, −0.25 s, Reset, +0.25 s, +1 s).
@@ -15,12 +17,10 @@ How to cut a release and how to add a platform: [docs/RELEASING.md](docs/RELEASI
 - **Search results by quality:** a row of chips over the results, All · 4K · Full HD · HD · Other, with how many results each has. Moving onto a chip filters at once, with no new search; Down goes into the results. The quality comes from tags in the name and the category (4K, UHD, 3840P, FHD, 1080P, BluRay, HD, 720P …), so it works for Live TV, Movies and Series, in Search and in a section's own search.
 - **Search results as tiles or rows:** results now wrap onto new lines as tiles, like the Movies grid. The Tiles / Rows button at the top switches to one sliding row per kind and is remembered. Right from the search box now reaches it (and the gear).
 - **Search results by language:** a second row of chips, All languages · English · German · …, most results first, read from the tags playlists put on categories and names ("DE| …", "EN - …"). Search opens on **English + Hindi** together (all languages when neither has results); moving onto a language shows only its results; hold OK on one to leave it out of search from now on, and Show N hidden brings them back.
-
-## 1.1.1
-
-Parental controls, subtitle style like YouTube's and Buy me a coffee on every platform. Adding a playlist shows each step and how many live channels, movies and series it brought, and confirmations use the app's own look. Android TV starts in about 5 s, stops streams you leave and needs half the memory, moves like TiviMate, offers Up next for episodes and shows what the stream is (4K, HDR, Atmos); Windows full screen is black edge to edge; Linux plays trailers in the app.
-
-### Android TV
+- **Hide many categories at once:** Show and hide categories now has one row per country or group (US, UK, DE …) with how many categories it holds, how many are hidden and which languages are in it. OK ticks the whole group, Right opens it to tick single categories, Left closes it. Back goes straight to the Hide and Show buttons, and the highlight stays on your category however many rows go.
+- **Keep only…:** tick the languages (or countries and groups) to keep, and everything else is hidden, on this page or in Live TV, Movies and Series together. It counts what goes in each section before you confirm. Languages are read from the whole name, so "UK| UKRAINE" is not English and "US| TELEMUNDO" is Spanish.
+- **Hold OK on a category** also offers Hide all US categories, Keep only… and **Undo**, which takes back the last hide or show, whatever its size and also after a restart. Show and hide categories… now comes first, so a second OK no longer hides a category by accident. It works on "All" too.
+- **New categories stay out:** after a refresh, new categories in the groups that Keep only… hid are hidden as well (Settings › Categories › Hide new categories too, on by default).
 - Hiding a category takes it off the list at once (it stayed until another one was hidden), and the focus moves to the next category instead of jumping to the menu.
 - **Show and hide categories:** hold OK on a category › Show and hide categories lists every category of the page, hidden ones too. OK ticks several; Hide N or Show N changes them all at once. In Live TV, Movies and Series.
 - **Right keeps going in poster grids:** in Movies and Series, Right on the last poster of a row moves to the first poster of the next row, so holding Right walks through the whole list. On the very last poster it stops.
