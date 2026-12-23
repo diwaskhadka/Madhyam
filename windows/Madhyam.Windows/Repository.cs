@@ -100,6 +100,8 @@ public sealed class ItemVm : Observable
     /// <summary>Set on a recording being replayed: the channel it is from and the programme.</summary>
     public ItemVm? Channel { get; private init; }
     public Programme? Recorded { get; private init; }
+    /// <summary>Length of the recording: the programme and a little after it (<see cref="Repository.ReplaySeconds"/>).</summary>
+    public long RecordedSeconds { get; private init; }
     public bool IsCatchup => Recorded != null;
     /// <summary>Has a start and an end, so it can be sought: everything but live channels.</summary>
     public bool CanSeek => !IsLive || IsCatchup;
@@ -108,10 +110,10 @@ public sealed class ItemVm : Observable
     /// This channel playing a past programme. It stays a "live" item with the channel's id, so it
     /// plays in Live TV, is locked and zapped like the channel, and saves no resume position.
     /// </summary>
-    public ItemVm Recording(string url, Programme p) => new()
+    public ItemVm Recording(string url, Programme p, long seconds) => new()
     {
         Id = Id, Kind = Kind, Name = Name, Group = Group, Logo = Logo, Url = url, UserAgent = UserAgent,
-        Referrer = Referrer, SourceId = SourceId, ArchiveDays = ArchiveDays, Channel = this, Recorded = p,
+        Referrer = Referrer, SourceId = SourceId, ArchiveDays = ArchiveDays, Channel = this, Recorded = p, RecordedSeconds = seconds,
     };
 
     public double WatchedRatio => DurationSec > 0 ? Math.Clamp(PositionSec / DurationSec, 0, 1) : 0;
@@ -1061,6 +1063,12 @@ public sealed class Repository : IDisposable
     public static bool CanReplay(ItemVm channel, Programme p, long now) =>
         channel.HasCatchup && p.Stop <= now && p.Start >= now - channel.ArchiveDays * 86_400L;
 
+    /// <summary>
+    /// How much to replay: 5 minutes past the scheduled end, because channels run late and the
+    /// end of a film would be missing. Never past now, which is not in the archive yet.
+    /// </summary>
+    public static long ReplaySeconds(Programme p, long now) => p.Stop - p.Start + Math.Clamp(now - p.Stop, 0, 5 * 60);
+
     private readonly HashSet<string> _archiveGuides = new();
 
     /// <summary>
@@ -1089,10 +1097,10 @@ public sealed class Repository : IDisposable
     /// Address of a past programme in the provider's archive, <paramref name="skipMinutes"/> into it,
     /// or null when the source has no such addresses.
     /// </summary>
-    public async Task<string?> CatchupUrl(ItemVm channel, Programme p, int skipMinutes = 0)
+    public async Task<string?> CatchupUrl(ItemVm channel, Programme p, long seconds, int skipMinutes = 0)
     {
         var start = p.Start - Offset + skipMinutes * 60L; // the panel knows nothing of the offset shown here
-        var minutes = Math.Clamp((int)Math.Ceiling((p.Stop - p.Start) / 60.0) - skipMinutes, 1, 24 * 60);
+        var minutes = Math.Clamp((int)Math.Ceiling(seconds / 60.0) - skipMinutes, 1, 24 * 60);
         var zone = await ServerZone(channel.SourceId);
         var offset = (long)zone.GetUtcOffset(DateTimeOffset.FromUnixTimeSeconds(start)).TotalSeconds;
         try

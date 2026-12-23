@@ -391,8 +391,8 @@ public partial class MainWindow
     /// <summary>Position in the film or programme (ms), also when the stream started part-way.</summary>
     private long PlayTime => Math.Max(0, _player.Time) + _catchupSkip * 1000L;
 
-    private long PlayLength => Playing is { Recorded: { } p } && (_catchupSkip > 0 || _player.Length <= 0)
-        ? (p.Stop - p.Start) * 1000
+    private long PlayLength => Playing is { IsCatchup: true } rec && (_catchupSkip > 0 || _player.Length <= 0)
+        ? rec.RecordedSeconds * 1000
         : _player.Length;
 
     private void SeekTo(long ms)
@@ -404,8 +404,8 @@ public partial class MainWindow
     private async Task ReopenCatchup(int minutes)
     {
         if (Playing is not { Recorded: { } p, Channel: { } channel } it) return;
-        minutes = Math.Clamp(minutes, 0, (int)Math.Max(0, (p.Stop - p.Start - 1) / 60));
-        var url = await _repo.CatchupUrl(channel, p, minutes);
+        minutes = Math.Clamp(minutes, 0, (int)Math.Max(0, (it.RecordedSeconds - 1) / 60));
+        var url = await _repo.CatchupUrl(channel, p, it.RecordedSeconds, minutes);
         if (Playing != it || !Uri.TryCreate(url, UriKind.Absolute, out var uri)) return;
         using var media = BuildMedia(it, uri, 0);
         _player.Stop(); // the old connection first: many accounts allow only one

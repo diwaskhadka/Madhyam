@@ -628,7 +628,8 @@ public partial class MainWindow
     {
         if (Parental.IsItemLocked(channel) && !Parental.Ensure($"“{channel.DisplayName}” is locked.")) return;
         SetStatus("Opening the recording…");
-        if (await _repo.CatchupUrl(channel, p) is not { } url)
+        var seconds = Repository.ReplaySeconds(p, DateTimeOffset.UtcNow.ToUnixTimeSeconds());
+        if (await _repo.CatchupUrl(channel, p, seconds) is not { } url)
         {
             SetStatus($"No recording of “{p.Title}” is available.");
             return;
@@ -641,7 +642,7 @@ public partial class MainWindow
             _playlist = new List<ItemVm> { channel };
             i = 0;
         }
-        _playlist[i] = channel.Recording(url, p);
+        _playlist[i] = channel.Recording(url, p, seconds);
         await PlayAt(i);
     }
 
