@@ -340,7 +340,7 @@ fun PlayerScreen(vm: MainViewModel) {
                                 Text("${pb.index + 1} / ${pb.playlist.size}   ▲▼ change channel   OK options", color = Muted, fontSize = 12.sp)
                         }
                     }
-                    // Picture size, frame rate and sound, as TiviMate shows them.
+                    // Picture size, frame rate and sound.
                     badges.forEach { b ->
                         Spacer(Modifier.width(8.dp))
                         Text(
@@ -391,7 +391,7 @@ fun PlayerScreen(vm: MainViewModel) {
                     Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.Top) {
                         // Films have up to thirteen options: then only the highlighted one shows its label.
                         val labels = row.size <= 5
-                        // Like TiviMate: each option shows its current setting under it at all times,
+                        // Each option shows its current setting under it at all times,
                         // and the delay − / + pairs share one value.
                         var i = 0
                         while (i < row.size) {

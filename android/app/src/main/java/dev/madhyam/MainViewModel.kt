@@ -922,8 +922,21 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /**
+     * Set by the page under a details page (Movies and Series): moves the focus back to the poster
+     * that was opened, before the details page goes, so it never lands anywhere else in between.
+     */
+    var detailsReturn: (() -> Unit)? = null
+
+    /** True while [detailsReturn] runs: the details page lets the focus go. */
+    var leavingDetails = false
+        private set
+
     /** Back on the details page. */
     fun closeDetails() {
+        leavingDetails = true
+        detailsReturn?.let { runCatching { it() } }
+        leavingDetails = false
         closeDetailsSilently()
         viewModelScope.launch { loadContinue() }
     }

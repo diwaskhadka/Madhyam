@@ -339,7 +339,7 @@ class Playback(private val context: Context, private val settings: AppSettings) 
 
     fun pause() = player.pause()
 
-    /** What the stream really is, as TiviMate shows it beside the title: "3840x2160", "24 FPS", "STEREO". */
+    /** What the stream really is, shown beside the title: "3840x2160", "24 FPS", "STEREO". */
     @androidx.annotation.OptIn(UnstableApi::class)
     fun streamBadges(): List<String> = buildList {
         val v = player.videoFormat
