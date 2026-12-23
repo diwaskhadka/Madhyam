@@ -1,3 +1,5 @@
+@file:OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+
 package dev.madhyam.ui
 
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -34,6 +36,9 @@ import androidx.compose.material.icons.filled.Star
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.getValue
@@ -129,7 +134,7 @@ fun VodScreen(vm: MainViewModel) {
             val wrap = rememberWrap()
             val focusManager = LocalFocusManager.current
             val scope = rememberCoroutineScope()
-            // Coming from the categories (as TiviMate does): the poster last focused in this list if
+            // Coming from the categories: the poster last focused in this list if
             // it's on screen, else Continue watching, else the first poster on screen.
             var lastFocused by remember { mutableIntStateOf(-1) }
             // The poster that has the focus now (-1: the header, Continue watching or elsewhere).
@@ -161,78 +166,101 @@ fun VodScreen(vm: MainViewModel) {
                 delay(350)
                 runCatching { button.requestFocus() }
             }
-            // Back from a details page: the focus returns to the poster that was opened.
+            // Back from a details page over this grid: the focus goes to the poster that was opened
+            // first (the grid is hidden but still there), then the page closes.
+            val openedNow by rememberUpdatedState(openedIndex)
+            DisposableEffect(Unit) {
+                val hook = { if (openedNow >= 0 && !vm.searchOpen) back.requestFocus() }
+                vm.detailsReturn = hook
+                onDispose { if (vm.detailsReturn === hook) vm.detailsReturn = null }
+            }
+            // The grid built again with a poster opened before (another category and back).
             LaunchedEffect(Unit) {
                 if (openedIndex >= 0) {
                     delay(100)
                     runCatching { back.requestFocus() }
                 }
             }
-            LazyVerticalGrid(
-                columns = GridCells.Adaptive(coverWidth(vm.settings.coverSize)), // Settings › Appearance › Cover size
-                state = state,
-                modifier = Modifier
-                    .fillMaxSize()
-                    // Right at the end of a row: the first poster of the next row (held Right walks
-                    // through the whole list); on the last poster it does nothing.
-                    .onPreviewKeyEvent { ev ->
-                        if (ev.type != KeyEventType.KeyDown || ev.nativeKeyEvent.keyCode != android.view.KeyEvent.KEYCODE_DPAD_RIGHT) return@onPreviewKeyEvent false
-                        val i = focusedPoster
-                        if (i < 0) return@onPreviewKeyEvent false
-                        if (wrapping) return@onPreviewKeyEvent true // a held key while the focus is still moving
-                        if (focusManager.moveFocus(FocusDirection.Right)) return@onPreviewKeyEvent true
-                        val next = i + 1
-                        if (next < vm.items.size) {
-                            wrapping = true
-                            wrap.focus {
-                                val cell = headerRows + next
-                                if (state.layoutInfo.visibleItemsInfo.none { it.index == cell }) state.scrollToItem(cell)
-                                cell
+            val fadeColor = Background
+            // Down to another row: 310 ms; the focused row keeps its place.
+            androidx.compose.runtime.CompositionLocalProvider(androidx.compose.foundation.gestures.LocalBringIntoViewSpec provides RowScrollSpec) {
+                LazyVerticalGrid(
+                    columns = GridCells.Adaptive(coverWidth(vm.settings.coverSize)), // Settings › Appearance › Cover size
+                    state = state,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        // A row leaving at the top fades out as it goes.
+                        .drawWithContent {
+                            drawContent()
+                            if (state.canScrollBackward) {
+                                val h = 56.dp.toPx()
+                                drawRect(
+                                    androidx.compose.ui.graphics.Brush.verticalGradient(0f to fadeColor, 1f to fadeColor.copy(alpha = 0f), endY = h),
+                                    size = androidx.compose.ui.geometry.Size(size.width, h),
+                                )
                             }
-                            scope.launch { delay(120); wrapping = false }
-                        } else if (!vm.allLoaded) {
-                            vm.loadMore()
                         }
-                        true
-                    }
-                    // Up past the header: the last poster (all of them loaded); Down past the last:
-                    // the first row of content (Continue watching when it shows).
-                    .wrapColumn(
-                        onTop = {
-                            wrap.focus {
-                                vm.loadAll()
-                                if (vm.items.isEmpty()) -1 else (headerRows + vm.items.lastIndex).also { state.scrollToItem(it) }
-                            }
-                        },
-                        onBottom = {
-                            if (vm.allLoaded) {
-                                wrap.focus { state.scrollToItem(0); if (headerRows == 2) 1 else headerRows }
-                            } else {
+                        // Right at the end of a row: the first poster of the next row (held Right walks
+                        // through the whole list); on the last poster it does nothing.
+                        .onPreviewKeyEvent { ev ->
+                            if (ev.type != KeyEventType.KeyDown || ev.nativeKeyEvent.keyCode != android.view.KeyEvent.KEYCODE_DPAD_RIGHT) return@onPreviewKeyEvent false
+                            val i = focusedPoster
+                            if (i < 0) return@onPreviewKeyEvent false
+                            if (wrapping) return@onPreviewKeyEvent true // a held key while the focus is still moving
+                            if (focusManager.moveFocus(FocusDirection.Right)) return@onPreviewKeyEvent true
+                            val next = i + 1
+                            if (next < vm.items.size) {
+                                wrapping = true
+                                wrap.focus {
+                                    val cell = headerRows + next
+                                    if (state.layoutInfo.visibleItemsInfo.none { it.index == cell }) state.scrollToItem(cell)
+                                    cell
+                                }
+                                scope.launch { delay(120); wrapping = false }
+                            } else if (!vm.allLoaded) {
                                 vm.loadMore()
                             }
-                        },
-                    ),
-                contentPadding = PaddingValues(start = 24.dp, end = 24.dp, top = 16.dp, bottom = 32.dp),
-                horizontalArrangement = Arrangement.spacedBy(18.dp),
-                verticalArrangement = Arrangement.spacedBy(18.dp),
-            ) {
-                item(span = { GridItemSpan(maxLineSpan) }, key = "\u0000header") {
-                    GridHeader(vm, sortButton, ratingButton, onSort = { dialog = "sort" }, onRating = { dialog = "rating" })
-                }
-                if (headerRows == 2) {
-                    item(span = { GridItemSpan(maxLineSpan) }, key = "\u0000continue") { ContinueRow(vm, wrap.at(1).then(entryAt(1)).onFocusChanged { if (it.hasFocus) lastFocused = 1 }) }
-                }
-                itemsIndexed(vm.items, key = { _, it -> it.id }) { i, item ->
-                    PosterCard(
-                        vm,
-                        item,
-                        modifier = (if (i == focusIndex) Modifier.focusRequester(back) else Modifier).then(wrap.at(headerRows + i)).then(entryAt(headerRows + i))
-                            .onFocusChanged { if (it.hasFocus) focusedPoster = i else if (focusedPoster == i) focusedPoster = -1 },
-                        onFocused = {
-                            lastFocused = headerRows + i
-                            if (i > vm.items.size - 30) vm.loadMore()
-                        },
-                    )
+                            true
+                        }
+                        // Up past the header: the last poster (all of them loaded); Down past the last:
+                        // the first row of content (Continue watching when it shows).
+                        .wrapColumn(
+                            onTop = {
+                                wrap.focus {
+                                    vm.loadAll()
+                                    if (vm.items.isEmpty()) -1 else (headerRows + vm.items.lastIndex).also { state.scrollToItem(it) }
+                                }
+                            },
+                            onBottom = {
+                                if (vm.allLoaded) {
+                                    wrap.focus { state.scrollToItem(0); if (headerRows == 2) 1 else headerRows }
+                                } else {
+                                    vm.loadMore()
+                                }
+                            },
+                        ),
+                    contentPadding = PaddingValues(start = 24.dp, end = 24.dp, top = 16.dp, bottom = 32.dp),
+                    horizontalArrangement = Arrangement.spacedBy(18.dp),
+                    verticalArrangement = Arrangement.spacedBy(18.dp),
+                ) {
+                    item(span = { GridItemSpan(maxLineSpan) }, key = "\u0000header") {
+                        GridHeader(vm, sortButton, ratingButton, onSort = { dialog = "sort" }, onRating = { dialog = "rating" })
+                    }
+                    if (headerRows == 2) {
+                        item(span = { GridItemSpan(maxLineSpan) }, key = "\u0000continue") { ContinueRow(vm, wrap.at(1).then(entryAt(1)).onFocusChanged { if (it.hasFocus) lastFocused = 1 }) }
+                    }
+                    itemsIndexed(vm.items, key = { _, it -> it.id }) { i, item ->
+                        PosterCard(
+                            vm,
+                            item,
+                            modifier = (if (i == focusIndex) Modifier.focusRequester(back) else Modifier).then(wrap.at(headerRows + i)).then(entryAt(headerRows + i))
+                                .onFocusChanged { if (it.hasFocus) focusedPoster = i else if (focusedPoster == i) focusedPoster = -1 },
+                            onFocused = {
+                                lastFocused = headerRows + i
+                                if (i > vm.items.size - 30) vm.loadMore()
+                            },
+                        )
+                    }
                 }
             }
         }
@@ -321,7 +349,7 @@ fun PosterCard(
                 },
             shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(10.dp)),
             colors = ClickableSurfaceDefaults.colors(containerColor = Panel, focusedContainerColor = Panel),
-            scale = ClickableSurfaceDefaults.scale(focusedScale = 1.1f),
+            scale = ClickableSurfaceDefaults.scale(focusedScale = 1.05f),
             border = ClickableSurfaceDefaults.border(
                 focusedBorder = Border(androidx.compose.foundation.BorderStroke(3.dp, TextColor), shape = RoundedCornerShape(10.dp)),
             ),

@@ -1,3 +1,5 @@
+@file:OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+
 package dev.madhyam.ui
 
 import androidx.activity.compose.BackHandler
@@ -33,6 +35,7 @@ import androidx.compose.material.icons.filled.VideoLibrary
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -73,8 +76,8 @@ import kotlinx.coroutines.launch
 private val RailCollapsed = 72.dp
 private val RailExpanded = 230.dp
 
-/** The rail and the category column open and close with the same quick, settled motion. */
-fun <T> panelMotion() = androidx.compose.animation.core.tween<T>(250, easing = androidx.compose.animation.core.FastOutSlowInEasing)
+/** The rail and the category column open and close with the same motion (see [Motion.panel]). */
+fun <T> panelMotion() = Motion.panel<T>()
 private val PanelMotion = panelMotion<Float>()
 
 fun Section.icon(): ImageVector = when (this) {
@@ -124,20 +127,64 @@ fun MainShell(vm: MainViewModel) {
         // The open rail pushes the page aside at its own size, past the right edge: moved as a
         // layer, so a big grid is not laid out again on every frame.
         val railOpen = androidx.compose.animation.core.animateFloatAsState(if (railFocused) 1f else 0f, PanelMotion, label = "page")
+        // Another section fades in (250 ms). Made at 0 in the same frame as the new page.
+        val sectionFade = remember(vm.section) { androidx.compose.animation.core.Animatable(0f) }
+        LaunchedEffect(sectionFade) { sectionFade.animateTo(1f, androidx.compose.animation.core.tween(Motion.SECTION_FADE_MS, easing = Motion.fadeEasing)) }
+        // A details page fades in over the page and out again on Back (150 ms each way).
+        val detailsId = vm.details?.id
+        val detailsFade = remember(detailsId) { androidx.compose.animation.core.Animatable(0f) }
+        LaunchedEffect(detailsFade) { if (detailsId != null) detailsFade.animateTo(1f, androidx.compose.animation.core.tween(Motion.DETAILS_FADE_MS, easing = Motion.fadeEasing)) }
+        val scope = androidx.compose.runtime.rememberCoroutineScope()
+        val currentFade by androidx.compose.runtime.rememberUpdatedState(detailsFade)
+        val detailsBack = remember {
+            var closing = false
+            val back: () -> Unit = {
+                if (!closing) {
+                    closing = true
+                    val fade = currentFade
+                    scope.launch {
+                        try {
+                            fade.animateTo(0f, androidx.compose.animation.core.tween(Motion.DETAILS_FADE_MS, easing = Motion.fadeEasing))
+                        } finally {
+                            closing = false
+                        }
+                        vm.closeDetails()
+                    }
+                }
+            }
+            back
+        }
         Box(
             Modifier.fillMaxSize().padding(start = RailCollapsed)
-                .graphicsLayer { translationX = railOpen.value * (RailExpanded - RailCollapsed).toPx() }
+                .graphicsLayer {
+                    translationX = railOpen.value * (RailExpanded - RailCollapsed).toPx()
+                    alpha = sectionFade.value
+                }
                 .onFocusChanged { pageFocused = it.hasFocus }
                 .focusRequester(pageFocus)
                 .focusGroup(),
         ) {
-            CompositionLocalProvider(LocalRailFocus provides railFocus) {
+            CompositionLocalProvider(LocalRailFocus provides railFocus, LocalDetailsBack provides detailsBack, LocalBringIntoViewSpec provides ListScrollSpec) {
+            // Movies and Series stay composed under a details page, hidden: Back shows the grid as
+            // it was, scrolled where it was, with the focus already on the poster that was opened.
+            // (Built again from scratch it opened with that row at the top, the focus fell to the
+            // menu, which slid open, and then the grid scrolled back down to the poster.)
+            val keepGrid = vm.section.kind != null && vm.section != Section.Live
             when {
-                vm.details != null -> DetailsScreen(vm) // also a film opened from the search page
+                vm.details != null && !keepGrid -> Box(Modifier.fillMaxSize().graphicsLayer { alpha = detailsFade.value }) {
+                    DetailsScreen(vm) // also a film opened from the search page
+                }
                 vm.section == Section.Home -> HomeScreen(vm)
                 vm.section == Section.Live -> LiveScreen(vm)
                 vm.section == Section.Settings -> SettingsScreen(vm)
-                else -> BrowseScreen(vm)
+                else -> Box(
+                    Modifier.fillMaxSize()
+                        // Hidden; Left, Right, Up and Down never land in it (see DetailsScreen).
+                        .graphicsLayer { alpha = if (vm.details != null) 1f - detailsFade.value else 1f },
+                ) { BrowseScreen(vm) }
+            }
+            if (vm.details != null && keepGrid) {
+                Box(Modifier.fillMaxSize().graphicsLayer { alpha = detailsFade.value }.background(Background)) { DetailsScreen(vm, trapFocus = true) }
             }
             }
         }
@@ -213,15 +260,24 @@ private fun ExitDialog(onDismiss: () -> Unit) {
 private fun Rail(vm: MainViewModel, selected: FocusRequester, onFocus: (Boolean) -> Unit, expanded: Boolean, onPlaylists: () -> Unit) {
     val focusManager = LocalFocusManager.current
     val scope = rememberCoroutineScope()
-    val width by animateDpAsState(if (expanded) RailExpanded else RailCollapsed, panelMotion(), label = "rail")
+    // Laid out once at full width while open or moving, and uncovered by a clip that moves:
+    // changing its width every frame laid the nine entries out again each frame, which skipped
+    // about one frame in four on a TV.
+    val open = androidx.compose.animation.core.animateFloatAsState(if (expanded) 1f else 0f, panelMotion(), label = "rail")
+    val wide by remember { androidx.compose.runtime.derivedStateOf { expanded || open.value > 0.001f } }
     val wrap = rememberWrap()
     Column(
         Modifier
-            .width(width)
+            .width(if (wide) RailExpanded else RailCollapsed)
             .fillMaxHeight()
+            .graphicsLayer {
+                val w = RailCollapsed.toPx() + open.value * (RailExpanded - RailCollapsed).toPx()
+                clip = true
+                shape = RailClip(w)
+            }
             .background(if (expanded) Panel else Background)
             .onFocusChanged { onFocus(it.hasFocus) }
-            // Coming in from the side lands on the page you're on (as TiviMate does).
+            // Coming in from the side lands on the page you're on.
             .focusProperties { enter = { if (wrapMoving) FocusRequester.Default else selected } }
             // Up from the top entry goes to the bottom one and back.
             .wrapColumn(onTop = { wrap.focus { 1 } }, onBottom = { wrap.focus { 0 } })
@@ -284,6 +340,12 @@ private fun Rail(vm: MainViewModel, selected: FocusRequester, onFocus: (Boolean)
             )
         }
     }
+}
+
+/** The rail's visible part: its left [width] pixels. */
+private data class RailClip(val width: Float) : androidx.compose.ui.graphics.Shape {
+    override fun createOutline(size: androidx.compose.ui.geometry.Size, layoutDirection: androidx.compose.ui.unit.LayoutDirection, density: androidx.compose.ui.unit.Density) =
+        androidx.compose.ui.graphics.Outline.Rectangle(androidx.compose.ui.geometry.Rect(0f, 0f, width.coerceAtMost(size.width), size.height))
 }
 
 @Composable
@@ -385,3 +447,6 @@ fun EmptyNote(text: String) {
 
 /** The rail's entry point, so a page can send Left from its first control straight to the rail. */
 val LocalRailFocus = androidx.compose.runtime.staticCompositionLocalOf { FocusRequester.Default }
+
+/** Back on a details page: fades it out, then closes it (see MainShell). */
+val LocalDetailsBack = androidx.compose.runtime.staticCompositionLocalOf<(() -> Unit)?> { null }

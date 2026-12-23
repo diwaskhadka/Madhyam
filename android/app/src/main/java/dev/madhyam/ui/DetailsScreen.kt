@@ -47,6 +47,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.foundation.focusGroup
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.focusRestorer
@@ -79,13 +80,26 @@ import kotlinx.coroutines.delay
  */
 @OptIn(ExperimentalComposeUiApi::class, ExperimentalFoundationApi::class)
 @Composable
-fun DetailsScreen(vm: MainViewModel) {
+fun DetailsScreen(vm: MainViewModel, trapFocus: Boolean = false) {
     val item = vm.details ?: return
     val info = vm.detailsInfo
-    BackHandler { vm.closeDetails() }
+    val fadeBack = LocalDetailsBack.current
+    BackHandler { fadeBack?.invoke() ?: vm.closeDetails() }
+    val rail = LocalRailFocus.current
     // The list's own picture is the reliable one; the details endpoint's poster is a fallback.
     val poster = item.logo.ifBlank { null } ?: info?.poster
-    Box(Modifier.fillMaxSize()) {
+    // Over a hidden grid (see MainShell): the focus stays on this page, and Left leaves only for
+    // the menu, never for a poster underneath.
+    val trap = if (!trapFocus) Modifier else Modifier.focusProperties {
+        exit = {
+            when {
+                vm.leavingDetails -> FocusRequester.Default
+                it == androidx.compose.ui.focus.FocusDirection.Left -> rail
+                else -> FocusRequester.Cancel
+            }
+        }
+    }.focusGroup()
+    Box(Modifier.fillMaxSize().then(trap)) {
         Poster(info?.backdrop ?: poster, "", Modifier.fillMaxSize().alpha(0.35f))
         Box(
             Modifier.fillMaxSize().background(
@@ -169,6 +183,9 @@ private fun Buttons(vm: MainViewModel, item: Item) {
     // Opening the page puts the focus on Play / Resume. The button keeps its place while the
     // episodes load, so the row doesn't shift and the focus stays where it is.
     LaunchedEffect(item.id, noPlay) {
+        // At once as well: if the page's arrival drops the focus, it lands here and not on the
+        // menu (which would slide open for a moment).
+        runCatching { first.requestFocus() }
         delay(80)
         runCatching { first.requestFocus() }
     }

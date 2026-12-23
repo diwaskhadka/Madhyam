@@ -122,8 +122,8 @@ fun LiveScreen(vm: MainViewModel) {
 @kotlin.OptIn(ExperimentalComposeUiApi::class)
 fun Modifier.sectionContent(vm: MainViewModel, entry: () -> FocusRequester = { FocusRequester.Default }): Modifier = this
     .focusProperties {
-        // Left/Right from the categories land on the content's own first or remembered item (as
-        // TiviMate does), never on a header button at the same height. Up/Down: the nearest.
+        // Left/Right from the categories land on the content's own first or remembered item,
+        // never on a header button at the same height. Up/Down: the nearest.
         enter = { direction ->
             if (!wrapMoving && (direction == FocusDirection.Right || direction == FocusDirection.Left)) entry() else FocusRequester.Default
         }

@@ -5,7 +5,7 @@ checks the focused element's text against **Expect**; a person can walk the same
 
 ## How focus moves (the rules these cases check)
 
-1. **Into a column from the side, as TiviMate does.** Left into the menu lands on the page you're
+1. **Into a column from the side.** Left into the menu lands on the page you're
    on. Left into the categories lands on the selected category. Right from the categories lands on
    the item you were last on in that list, else the first one (Continue watching when it shows),
    never on a header button.

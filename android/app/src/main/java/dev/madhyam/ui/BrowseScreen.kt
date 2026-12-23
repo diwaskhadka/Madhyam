@@ -53,11 +53,10 @@ import dev.madhyam.MainViewModel
 import dev.madhyam.Section
 import kotlinx.coroutines.delay
 
-/** Movies and Series (poster grid), Favorites, Recent and Search (lists); a film's or series' details page over them. */
+/** Movies and Series (poster grid), Favorites, Recent and Search (lists). A details page goes over them (see MainShell). */
 @Composable
 fun BrowseScreen(vm: MainViewModel) {
     when {
-        vm.details != null -> DetailsScreen(vm)
         vm.section.kind != null -> VodScreen(vm)
         else -> {
             val wrap = rememberWrap()
