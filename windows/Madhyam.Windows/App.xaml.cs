@@ -6,11 +6,15 @@ namespace Madhyam.Windows;
 public partial class App : Application
 {
     // Fixed name: changing it would lose everyone's playlists and settings (not Brand.Name).
+    // MADHYAM_DATA_DIR points a test run at another folder, so it never touches the real one.
     public static string DataDir { get; } =
-        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Madhyam");
+        Environment.GetEnvironmentVariable("MADHYAM_DATA_DIR") is { Length: > 0 } dir
+            ? dir
+            : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Madhyam");
 
     protected override void OnStartup(StartupEventArgs e)
     {
+        StartupTrace.Mark("app");
         Directory.CreateDirectory(DataDir);
         AppSettings.Load();
         AppSettings.ApplyTheme(Resources);   // must run before any window or style is used
@@ -21,6 +25,7 @@ public partial class App : Application
         try
         {
             LibVLCSharp.Shared.Core.Initialize(vlcDir);
+            StartupTrace.Mark("libvlc loaded");
         }
         catch (Exception ex)
         {

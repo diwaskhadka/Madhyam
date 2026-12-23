@@ -313,6 +313,15 @@ pub fn dispatch(st: &mut State, method: &str, a: &Value) -> Result<Value> {
                 .item(arg_id(a, "id")?)
                 .ok_or_else(|| Error::NotFound("item".into()))?;
             let x = xtream_client(c, it.source)?;
+            if a.flag("full") {
+                // Every listing the panel has for the channel, past ones included (catch-up).
+                return Ok(x
+                    .api_url(
+                        Some("get_simple_data_table"),
+                        &[("stream_id", it.remote_id())],
+                    )
+                    .into());
+            }
             let limit = usize_or(a, "limit", 10).to_string();
             x.api_url(
                 Some("get_short_epg"),
@@ -590,7 +599,17 @@ pub fn dispatch_import(st: &mut State, method: &str, data: &[u8], a: &Value) -> 
             let mut progs =
                 xtream_client(&st.catalog, it.source)?.parse_short_epg(data, it.epg_id())?;
             // Short EPG may lack epg ids; key it by the item's so now_next finds it.
-            let key = if it.epg_id().is_empty() {
+            let key = if a.flag("fill") {
+                // Only add what the channel's guide does not cover: two guides rarely agree to
+                // the minute, and mixing them would cut programmes in pieces.
+                let have = st.catalog.guide(id, i64::MIN, i64::MAX);
+                if let (Some(first), Some(last)) = (have.first(), have.last()) {
+                    progs.retain(|p| p.stop <= first.start || p.start >= last.stop);
+                }
+                st.catalog
+                    .epg_key_for(&it)
+                    .unwrap_or_else(|| Catalog::item_epg_key(it.id))
+            } else if it.epg_id().is_empty() {
                 Catalog::item_epg_key(it.id)
             } else {
                 it.epg_id().to_string()
@@ -807,6 +826,82 @@ mod tests {
             Some("Show")
         );
         assert!(dispatch(&mut st, "nope", &Value::Null).is_err());
+    }
+
+    #[test]
+    fn a_channels_own_listing_fills_the_past_of_its_guide() {
+        let mut st = State::default();
+        let s = call(
+            &mut st,
+            "add_xtream_source",
+            r#"{"name":"P","server":"http://h","username":"u","password":"p"}"#,
+        )
+        .int("id")
+        .unwrap();
+        for (part, body) in [
+            ("account", r#"{"user_info":{"auth":1,"status":"Active"}}"#),
+            (
+                "live_streams",
+                r#"[{"stream_id":7,"name":"One","epg_channel_id":"one","tv_archive":1,"tv_archive_duration":3}]"#,
+            ),
+        ] {
+            dispatch_import(
+                &mut st,
+                "xtream_part",
+                body.as_bytes(),
+                &obj([("source", s.into()), ("part", part.into())]),
+            )
+            .unwrap();
+        }
+        call(&mut st, "xtream_commit", &format!(r#"{{"source":{s}}}"#));
+        let items = call(&mut st, "query", r#"{"kind":"live"}"#);
+        let id = items.get("items").unwrap().as_array().unwrap()[0]
+            .text("id")
+            .unwrap();
+        let url = call(
+            &mut st,
+            "short_epg_url",
+            &format!(r#"{{"id":"{id}","full":true}}"#),
+        );
+        assert!(
+            url.as_str()
+                .unwrap()
+                .contains("action=get_simple_data_table&stream_id=7")
+        );
+
+        let xml = "<tv><programme start=\"19700101040000\" stop=\"19700101050000\" channel=\"one\"><title>Known</title></programme></tv>";
+        dispatch_import(
+            &mut st,
+            "xmltv",
+            xml.as_bytes(),
+            &obj([("keep_from", 0i64.into())]),
+        )
+        .unwrap();
+        // 02:00-03:00 is new; 03:30-04:30 overlaps the guide and is left out.
+        let table = r#"{"epg_listings":[
+            {"title":"T2xk","start_timestamp":"7200","stop_timestamp":"10800"},
+            {"title":"Q2xhc2g=","start_timestamp":"12600","stop_timestamp":"16200"}]}"#;
+        dispatch_import(
+            &mut st,
+            "short_epg",
+            table.as_bytes(),
+            &obj([("id", id.as_str().into()), ("fill", true.into())]),
+        )
+        .unwrap();
+        let g = call(
+            &mut st,
+            "guide",
+            &format!(r#"{{"ids":["{id}"],"from":0,"to":90000}}"#),
+        );
+        let titles: Vec<_> = g
+            .get(&id)
+            .unwrap()
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|p| p.text("title").unwrap())
+            .collect();
+        assert_eq!(titles, ["Old", "Known"]);
     }
 
     #[test]

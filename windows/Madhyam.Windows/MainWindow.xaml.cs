@@ -30,7 +30,18 @@ public partial class MainWindow : Window
     private readonly Repository _repo = new();
     // Rebuilt when the subtitle style changes: VLC only reads its text-renderer options at start.
     private LibVLC _vlc = null!;
-    private VlcMediaPlayer _player = null!;
+    private VlcMediaPlayer? _playerNow;
+    /// <summary>The player, made on first use: VLC starts in the background and may still be loading.</summary>
+    private VlcMediaPlayer _player
+    {
+        get
+        {
+            if (_playerNow == null) CreatePlayer();
+            return _playerNow!;
+        }
+    }
+    private Task<LibVLC>? _vlcStarting;
+    private readonly Task _catalogLoading;
     private string _vlcStyle = "";
     private int? _vlcHeight; // picture height _vlcStyle was made for
     private readonly DispatcherTimer _searchDebounce = new() { Interval = TimeSpan.FromMilliseconds(300) };
@@ -59,8 +70,11 @@ public partial class MainWindow : Window
 
     public MainWindow()
     {
+        // The slow parts of a start run while the window is being built, not after it.
+        _catalogLoading = _repo.Init();
+        StartVlc();
         InitializeComponent();
-        CreatePlayer();
+        StartupTrace.Mark("window built");
 
         _searchDebounce.Tick += async (_, _) =>
         {
@@ -154,9 +168,11 @@ public partial class MainWindow : Window
 
     private async void Window_Loaded(object sender, RoutedEventArgs e)
     {
+        StartupTrace.Mark("window loaded");
+        _ = Dispatcher.InvokeAsync(() => StartupTrace.Mark("window drawn"), DispatcherPriority.ContextIdle);
         await Run("Loading…", async () =>
         {
-            await _repo.Init();
+            await _catalogLoading;
             _favorites = await _repo.FavoriteIds();
             await ReloadSources();
             await NormalizeFreeTv();
@@ -168,17 +184,29 @@ public partial class MainWindow : Window
         var start = Enum.TryParse<Mode>(wanted, true, out var parsed) && parsed != Mode.Settings && (parsed != Mode.Search || Arg("--mode") != null)
             ? parsed
             : Mode.Dashboard;
+        StartupTrace.Mark("playlists ready");
         NavButton(start).IsChecked = true; // → Nav_Checked → ShowMode
         _tick.Start();
         if (S.WindowStartup == "Fullscreen" && Arg("--screenshot") == null) ToggleFullscreen(force: true);
 
         if (Arg("--screenshot") is { } shot)
         {
+            await _repo.LoadCachedGuides();
+            ShowLoadedGuides();
             await CaptureForCi(shot);
             return;
         }
         if (_sources.Count == 0) OpenAddSource();
+        await _repo.LoadCachedGuides();
+        ShowLoadedGuides();
         await RefreshStaleGuides();
+    }
+
+    /// <summary>Fill in "now playing" on whatever is on screen once the guides are read.</summary>
+    private void ShowLoadedGuides()
+    {
+        RefreshListAppearance();
+        if (_pageLive.Count > 0) _ = UpdateNowNext(_pageLive.ToList());
     }
 
     private RadioButton NavButton(Mode m) => m switch
@@ -283,15 +311,15 @@ public partial class MainWindow : Window
     private void Window_Closing(object? sender, CancelEventArgs e)
     {
         SaveProgress();
-        _player.Stop();
+        _playerNow?.Stop();
         if (!ResetOnExit && Arg("--screenshot") == null)
         {
             _repo.Persist();
             SaveWindowPlacement();
             AppSettings.Save();
         }
-        _player.Dispose();
-        _vlc.Dispose();
+        _playerNow?.Dispose();
+        _vlc?.Dispose();
         _repo.Dispose();
         if (ResetOnExit)
         {
@@ -803,7 +831,8 @@ public partial class MainWindow : Window
         }
         VodPlayerBox.Margin = fs ? new Thickness(0) : new Thickness(18, 6 - VodScroll.VerticalOffset * (_vodPlaying || _trailerOpen ? 1 : 0), 18, 14);
         LiveCloseBtn.Visibility = Playing is { IsLive: true } ? Visibility.Visible : Visibility.Collapsed;
-        LiveBadge.Visibility = Playing is { IsLive: true } ? Visibility.Visible : Visibility.Collapsed;
+        LiveBadge.Visibility = Playing is { IsLive: true, IsCatchup: false } ? Visibility.Visible : Visibility.Collapsed;
+        GoLiveBtn.Visibility = Playing is { IsCatchup: true } ? Visibility.Visible : Visibility.Collapsed;
         Grid.SetRowSpan(VodPlayerBox, fs ? 3 : 1);
         Grid.SetRow(VodPlayerBox, fs ? 0 : 1);
 
@@ -1087,11 +1116,11 @@ public partial class MainWindow : Window
                 await Zap(1);
                 e.Handled = true;
                 break;
-            case Key.Left when !typing && (ctrl || _fullscreen || _vodPlaying):
+            case Key.Left when !typing && (ctrl || _fullscreen || Playing is { CanSeek: true }):
                 SeekBy(-10_000);
                 e.Handled = true;
                 break;
-            case Key.Right when !typing && (ctrl || _fullscreen || _vodPlaying):
+            case Key.Right when !typing && (ctrl || _fullscreen || Playing is { CanSeek: true }):
                 SeekBy(10_000);
                 e.Handled = true;
                 break;
@@ -1210,11 +1239,15 @@ public partial class MainWindow : Window
     private async Task Zap(int dir)
     {
         var n = _playlist.Count;
+        // Leaving a recording: coming back to its place shows the channel live again.
+        var recording = Playing?.Channel;
+        var at = _playIndex;
         for (var step = 1; step < n; step++)
         {
             var i = ((_playIndex + dir * step) % n + n) % n;
             if (Parental.HideNow(_playlist[i])) continue;
             await PlayAt(i);
+            if (recording != null && _playIndex != at && at < _playlist.Count && _playlist[at].Id == recording.Id) _playlist[at] = recording;
             return;
         }
     }
@@ -1244,11 +1277,11 @@ public partial class MainWindow : Window
     {
         _ticks++;
         Parental.CheckExpiry();
-        if (_vodPlaying && _player.Length > 0 && !SeekBar.IsMouseCaptureWithin)
+        if (_playerNow != null && Playing is { CanSeek: true } && PlayLength > 0 && !SeekBar.IsMouseCaptureWithin)
         {
-            SeekBar.Value = Math.Clamp((double)_player.Time / _player.Length, 0, 1);
-            TimePos.Text = Fmt(_player.Time);
-            TimeLen.Text = Fmt(_player.Length);
+            SeekBar.Value = Math.Clamp((double)PlayTime / PlayLength, 0, 1);
+            TimePos.Text = Fmt(PlayTime);
+            TimeLen.Text = Fmt(PlayLength);
         }
         if (_ticks % 15 == 0) SaveProgress();
         if (_ticks % 60 == 0)

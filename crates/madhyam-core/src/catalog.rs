@@ -843,12 +843,18 @@ impl Catalog {
             .collect();
         match q.sort {
             Sort::Provider => v.sort_by_key(|i| (i.source, i.order)),
-            Sort::AddedDesc => v.sort_by_key(|i| (std::cmp::Reverse(item_added(i)), i.order)),
-            Sort::AddedAsc => v.sort_by_key(|i| (item_added(i), i.order)),
+            // Dates and ratings are text in the item: read each one once, not at every comparison.
+            Sort::AddedDesc => {
+                v.sort_by_cached_key(|i| (std::cmp::Reverse(item_added(i)), i.order));
+            }
+            Sort::AddedAsc => v.sort_by_cached_key(|i| (item_added(i), i.order)),
             Sort::NameAsc => v.sort_by_cached_key(|i| i.name().to_lowercase()),
             Sort::NameDesc => v.sort_by_cached_key(|i| std::cmp::Reverse(i.name().to_lowercase())),
-            Sort::RatingDesc => v.sort_by(|a, b| item_rating(b).total_cmp(&item_rating(a))),
-            Sort::RatingAsc => v.sort_by(|a, b| item_rating(a).total_cmp(&item_rating(b))),
+            // Ratings are 0 or more, where the bits of a float sort like the float itself.
+            Sort::RatingDesc => {
+                v.sort_by_cached_key(|i| std::cmp::Reverse(item_rating(i).abs().to_bits()));
+            }
+            Sort::RatingAsc => v.sort_by_cached_key(|i| item_rating(i).abs().to_bits()),
         }
         let total = v.len();
         (total, v.into_iter().skip(q.offset).take(q.limit).collect())

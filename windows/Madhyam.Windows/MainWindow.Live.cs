@@ -478,6 +478,11 @@ public partial class MainWindow
             return;
         }
 
+        if (_playerNow == null && _vlcStarting is { IsCompleted: false } starting)
+        {
+            SetStatus("Starting the player…");
+            await Task.WhenAny(starting);
+        }
         _player.Stop();
         _vodPlaying = !it.IsLive;
         MoveVideo(it.IsLive ? LiveVideoHost : VodVideoHost);
@@ -495,13 +500,18 @@ public partial class MainWindow
         EnsurePlayerStyle();
         using var media = BuildMedia(it, uri, resume);
         Layout();
+        _catchupSkip = 0;
         _player.Play(media);
         _player.SetRate(1);
         OnNewMedia(it);
         _ = _repo.RecordPlay(it.Id);
         SetStatus("");
 
-        if (it.IsLive)
+        if (it.IsCatchup)
+        {
+            await LoadGuide(); // marks the programme being replayed
+        }
+        else if (it.IsLive)
         {
             if (_liveItems.Contains(it))
             {
@@ -531,7 +541,7 @@ public partial class MainWindow
     public void StopPlayback()
     {
         SaveProgress();
-        _player.Stop();
+        _playerNow?.Stop();
         _playIndex = -1;
         _playingId = null;
         var wasVod = _vodPlaying;
@@ -553,12 +563,18 @@ public partial class MainWindow
     private void SaveProgress()
     {
         if (Playing is not { IsLive: false } it) return;
-        var len = _player.Length;
+        var len = _playerNow?.Length ?? 0;
         if (len > 0) _ = _repo.SetProgress(it.Id, _player.Time / 1000.0, len / 1000.0);
     }
 
     private async void OnEndReached()
     {
+        if (Playing is { IsCatchup: true })
+        {
+            StopPlayback();
+            SetStatus("The recording has ended.");
+            return;
+        }
         // Films: mark finished. Episodes: continue with the next one.
         if (Playing is not { IsLive: false } it) return;
         await _repo.SetProgress(it.Id, Math.Max(1, _player.Length / 1000.0), Math.Max(1, _player.Length / 1000.0));
@@ -583,7 +599,7 @@ public partial class MainWindow
         var progs = await _repo.Guide(it.Id, from, to);
         if (_guideItem != it || _guideDay != day) return;
         var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
-        var vms = progs.Select(p => new ProgrammeVm { P = p, Now = now }).ToList();
+        var vms = progs.Select(p => new ProgrammeVm { P = p, Now = now, CanReplay = Repository.CanReplay(it, p, now) }).ToList();
         RenderTimeline(it, day, vms);
         GuideList.ItemsSource = vms;
         GuideEmpty.Visibility = vms.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
@@ -592,6 +608,68 @@ public partial class MainWindow
             GuideList.SelectedItem = live;
             GuideList.ScrollIntoView(live);
         }
+        if (it.HasCatchup) await AddArchiveGuide(it);
+    }
+
+    /// <summary>The panel's own listing of a catch-up channel: more past days to replay.</summary>
+    private async Task AddArchiveGuide(ItemVm it)
+    {
+        await Task.Delay(400); // not for every channel passed on the way down the list
+        if (_guideItem == it && await _repo.LoadArchiveGuide(it) && _guideItem == it) await LoadGuide();
+    }
+
+    // ================================================================ catch-up
+
+    /// <summary>Seconds into the programme where the current address starts (see <see cref="SeekTo"/>).</summary>
+    private int _catchupSkip;
+
+    /// <summary>Replay a past programme from the provider's archive, in the live player.</summary>
+    private async Task PlayCatchup(ItemVm channel, Programme p)
+    {
+        if (Parental.IsItemLocked(channel) && !Parental.Ensure($"“{channel.DisplayName}” is locked.")) return;
+        SetStatus("Opening the recording…");
+        var seconds = Repository.ReplaySeconds(p, DateTimeOffset.UtcNow.ToUnixTimeSeconds());
+        if (await _repo.CatchupUrl(channel, p, seconds) is not { } url)
+        {
+            SetStatus($"No recording of “{p.Title}” is available.");
+            return;
+        }
+        // The channel's place in the list, so Page Up / Down go to its neighbours.
+        _playlist = _liveItems.ToList();
+        var i = _playlist.FindIndex(x => x.Id == channel.Id);
+        if (i < 0)
+        {
+            _playlist = new List<ItemVm> { channel };
+            i = 0;
+        }
+        _playlist[i] = channel.Recording(url, p, seconds);
+        await PlayAt(i);
+    }
+
+    /// <summary>Click on a programme: a recording replays, the one on now plays the channel.</summary>
+    private async Task OpenProgramme(ItemVm channel, ProgrammeVm p)
+    {
+        if (p.CanReplay) await PlayCatchup(channel, p.P);
+        else if (p.IsLive && !(Playing is { IsCatchup: false } cur && cur.Id == channel.Id)) await PlayLive(channel);
+    }
+
+    private async void GuideList_MouseLeftButtonUp(object sender, MouseButtonEventArgs e)
+    {
+        if (_guideItem is { } ch && ItemsControl.ContainerFromElement(GuideList, e.OriginalSource as DependencyObject) is ListBoxItem { DataContext: ProgrammeVm p })
+            await OpenProgramme(ch, p);
+    }
+
+    private async void GuideList_KeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key != Key.Enter || _guideItem is not { } ch || GuideList.SelectedItem is not ProgrammeVm p) return;
+        e.Handled = true;
+        await OpenProgramme(ch, p);
+    }
+
+    /// <summary>From a recording back to what the channel shows now.</summary>
+    private async void GoLive_Click(object sender, RoutedEventArgs e)
+    {
+        if (Playing?.Channel is { } channel) await PlayLive(channel);
     }
 
     private const double PxPerMinute = 3.2;
@@ -631,17 +709,19 @@ public partial class MainWindow
             if (stop <= start) continue;
             var x = (start - dayStart) / 60.0 * PxPerMinute;
             var w = Math.Max(6, (stop - start) / 60.0 * PxPerMinute - 4);
+            var replaying = Playing is { Recorded: { } rec } playing && playing.Id == channel.Id && rec.Start == p.P.Start;
             var block = new Border
             {
                 Width = w,
                 Height = 78,
                 CornerRadius = new CornerRadius(8),
                 BorderThickness = new Thickness(1.5),
-                BorderBrush = p.IsLive ? (Brush)FindResource("Accent") : line,
-                Background = (Brush)FindResource(p.IsLive ? "CardSelected" : "Card"),
+                BorderBrush = p.IsLive || replaying ? (Brush)FindResource("Accent") : line,
+                Background = (Brush)FindResource(p.IsLive || replaying ? "CardSelected" : "Card"),
                 Padding = new Thickness(8, 6, 6, 6),
-                Opacity = p.IsPast ? 0.55 : 1,
-                ToolTip = string.IsNullOrWhiteSpace(p.Desc) ? $"{p.TimeRange}\n{p.Title}" : $"{p.TimeRange}\n{p.Title}\n\n{p.Desc}",
+                Opacity = p.IsGone ? 0.55 : 1,
+                ToolTip = (string.IsNullOrWhiteSpace(p.Desc) ? $"{p.TimeRange}\n{p.Title}" : $"{p.TimeRange}\n{p.Title}\n\n{p.Desc}")
+                          + (p.CanReplay ? "\n\nClick to replay" : ""),
                 ClipToBounds = true,
             };
             var inner = new StackPanel();
@@ -659,10 +739,27 @@ public partial class MainWindow
             });
             if (p.IsLive)
                 inner.Children.Add(new TextBlock { Text = "● ON NOW", FontSize = 10, FontWeight = FontWeights.Bold, Foreground = (Brush)FindResource("LiveRed"), Margin = new Thickness(0, 2, 0, 0) });
+            if (p.CanReplay)
+            {
+                var tag = UiKit.Icon(replaying ? "\uE768" : "\uE81C", 10, "Accent");
+                var text = UiKit.Text(replaying ? "REPLAYING" : "REPLAY", 10, "Accent", FontWeights.Bold);
+                text.Margin = new Thickness(5, 0, 0, 0);
+                inner.Children.Add(new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 3, 0, 0), Children = { tag, text } });
+            }
             block.Child = inner;
-            Canvas.SetLeft(block, x);
-            Canvas.SetTop(block, 26);
-            TlCanvas.Children.Add(block);
+            FrameworkElement cell = block;
+            if (p.CanReplay || p.IsLive)
+            {
+                var button = new Button { Content = block, Template = UiKit.BareTemplate(), Cursor = Cursors.Hand, Focusable = false };
+                System.Windows.Automation.AutomationProperties.SetName(button, $"{(p.CanReplay ? "Replay" : "Watch")} {p.Title}, {p.TimeRange}");
+                button.MouseEnter += (_, _) => block.BorderBrush = (Brush)FindResource("Accent");
+                button.MouseLeave += (_, _) => block.BorderBrush = p.IsLive || replaying ? (Brush)FindResource("Accent") : line;
+                button.Click += async (_, _) => await OpenProgramme(channel, p);
+                cell = button;
+            }
+            Canvas.SetLeft(cell, x);
+            Canvas.SetTop(cell, 26);
+            TlCanvas.Children.Add(cell);
         }
 
         var nowSec = DateTimeOffset.UtcNow.ToUnixTimeSeconds();

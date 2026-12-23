@@ -21,8 +21,18 @@ public partial class MainWindow
     private string _pageKind = "all";
     private bool _pageAllSources = true;
 
+    /// <summary>Live channels shown as cards on the current page, to update when the guides are read.</summary>
+    private readonly List<ItemVm> _pageLive = new();
+
+    private Task PageNowNext(List<ItemVm> items)
+    {
+        _pageLive.AddRange(items);
+        return UpdateNowNext(items);
+    }
+
     private async Task ShowPage(int version)
     {
+        _pageLive.Clear();
         var body = new StackPanel { Margin = new Thickness(26, 4, 26, 34) };
         var scroll = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Content = body };
         try
@@ -44,6 +54,8 @@ public partial class MainWindow
         if (version != _loadVersion) return;
         ElasticScroll.Attach(scroll);
         PageHost.Content = scroll;
+        StartupTrace.Mark("page built");
+        _ = Dispatcher.InvokeAsync(() => StartupTrace.Finish("page drawn"), System.Windows.Threading.DispatcherPriority.ContextIdle);
     }
 
     private void Open(ItemVm it)
@@ -164,7 +176,7 @@ public partial class MainWindow
             var favLive = (await _repo.Favorites("live")).Where(i => !Parental.HideNow(i)).ToList();
             if (favLive.Count > 0)
             {
-                await UpdateNowNext(favLive);
+                await PageNowNext(favLive);
                 body.Children.Add(SectionHeader("Favorite channels", favLive.Count, () => { _pageKind = "live"; NavButton(Mode.Favorites).IsChecked = true; }));
                 body.Children.Add(Rail(favLive.Take(30).Select(i => LiveCard(i, Open))));
             }
@@ -175,7 +187,7 @@ public partial class MainWindow
             var recentLive = (await _repo.Recent("live", 20)).Where(i => !Parental.HideNow(i)).ToList();
             if (recentLive.Count > 0)
             {
-                await UpdateNowNext(recentLive);
+                await PageNowNext(recentLive);
                 body.Children.Add(SectionHeader("Recently watched channels", recentLive.Count, () => { _pageKind = "live"; NavButton(Mode.Recent).IsChecked = true; }));
                 body.Children.Add(Rail(recentLive.Select(i => LiveCard(i, Open))));
             }
@@ -355,7 +367,7 @@ public partial class MainWindow
         var live = hits.Where(h => h.IsLive).ToList();
         if (live.Count > 0)
         {
-            await UpdateNowNext(live);
+            await PageNowNext(live);
             body.Children.Add(SectionHeader("Live TV", live.Count));
             body.Children.Add(Wrap(live.Take(60).Select(i => LiveCard(i, Open))));
         }
@@ -459,7 +471,7 @@ public partial class MainWindow
         var vod = items.Where(i => !i.IsLive).ToList();
         if (live.Count > 0)
         {
-            await UpdateNowNext(live);
+            await PageNowNext(live);
             body.Children.Add(SectionHeader("Live TV", live.Count));
             body.Children.Add(Wrap(live.Select(i => LiveCard(i, Open, remove))));
         }
@@ -503,7 +515,7 @@ public partial class MainWindow
             }, "Browse all"));
             if (kind == "live")
             {
-                await UpdateNowNext(items);
+                await PageNowNext(items);
                 body.Children.Add(Rail(items.Select(i => LiveCard(i, Open))));
             }
             else
