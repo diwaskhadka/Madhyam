@@ -461,7 +461,7 @@ public partial class MainWindow
     private void VolumeBar_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
     {
         // Raised once during InitializeComponent, before the player exists.
-        if (_player == null || LiveMute == null) return;
+        if (_playerNow == null || LiveMute == null) return;
         _player.Volume = (int)e.NewValue;
         if (_muted && e.NewValue > e.OldValue)
         {
@@ -774,14 +774,22 @@ public partial class MainWindow
     {
         var args = VlcArgs(videoHeight);
         var key = string.Join(" ", args);
-        if (key == _vlcStyle && _player != null)
+        if (key == _vlcStyle && _playerNow != null)
         {
-            VlcLive.Apply(_player);
+            VlcLive.Apply(_playerNow);
             return;
         }
-        var (oldPlayer, oldVlc) = (_player, _vlc);
-        _vlc = new LibVLC(args.ToArray());
-        _player = new VlcMediaPlayer(_vlc);
+        var (oldPlayer, oldVlc) = (_playerNow, _vlc);
+        // The first player takes the instance started with the app, waiting if it is not ready yet.
+        var ready = _vlcStarting?.GetAwaiter().GetResult();
+        _vlcStarting = null;
+        if (ready != null && key != _vlcStyle)
+        {
+            ready.Dispose(); // the subtitle style changed meanwhile
+            ready = null;
+        }
+        _vlc = ready ?? new LibVLC(args.ToArray());
+        _playerNow = new VlcMediaPlayer(_vlc);
         _vlcStyle = key;
         _vlcHeight = videoHeight;
         VlcLive.Apply(_player);
@@ -803,6 +811,22 @@ public partial class MainWindow
             {
                 Repository.Log($"old player not freed: {ex.Message}");
             }
+        });
+    }
+
+    /// <summary>
+    /// Start VLC on another thread: it opens each of its 300 plugin files, which takes seconds
+    /// on the first start after Windows boots.
+    /// </summary>
+    private void StartVlc()
+    {
+        var args = VlcArgs(null);
+        _vlcStyle = string.Join(" ", args);
+        _vlcStarting = Task.Run(() =>
+        {
+            var vlc = new LibVLC(args.ToArray());
+            StartupTrace.Mark("vlc ready");
+            return vlc;
         });
     }
 

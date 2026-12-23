@@ -203,10 +203,11 @@ public static class UiKit
         g.Children.Add(logo);
         var info = new StackPanel { Margin = new Thickness(10, 0, 4, 0), VerticalAlignment = VerticalAlignment.Center };
         info.Children.Add(Text(it.DisplayName, 13.5, "Fg", FontWeights.SemiBold));
-        var now = Text(it.HasNow ? it.NowTitle : "No programme information", 12, "Muted");
-        info.Children.Add(now);
-        if (it.HasNow)
+        void Now()
         {
+            while (info.Children.Count > 1) info.Children.RemoveAt(1);
+            info.Children.Add(Text(it.HasNow ? it.NowTitle : "No programme information", 12, "Muted"));
+            if (!it.HasNow) return;
             var row = new Grid { Margin = new Thickness(0, 4, 0, 0) };
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
@@ -220,6 +221,9 @@ public static class UiKit
             row.Children.Add(end);
             info.Children.Add(row);
         }
+        Now();
+        // The guides may be read after the card is shown. (HasNow is the last thing SetNow changes.)
+        it.PropertyChanged += (_, e) => { if (e.PropertyName == nameof(ItemVm.HasNow)) Now(); };
         Grid.SetColumn(info, 1);
         g.Children.Add(info);
         if (remove != null)

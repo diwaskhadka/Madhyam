@@ -186,11 +186,11 @@ public sealed class ItemVm : Observable
             NowTitle = "No programme information";
             return;
         }
-        HasNow = true;
         NowTitle = now.Title;
         StartText = DateTimeOffset.FromUnixTimeSeconds(now.Start).LocalDateTime.ToString("HH:mm");
         EndText = DateTimeOffset.FromUnixTimeSeconds(now.Stop).LocalDateTime.ToString("HH:mm");
         Progress = now.Progress(unixNow);
+        HasNow = true; // last: cards redraw when it changes
     }
 }
 
@@ -428,6 +428,7 @@ public sealed class Repository : IDisposable
             try
             {
                 _core.Call("load_snapshot", new { path = SnapshotPath });
+                StartupTrace.Mark("catalog read");
                 RestoreSecrets();
                 // Older versions wrote the password in plain text: rewrite the file without it now.
                 if (File.ReadLines(SnapshotPath).Take(50).Any(l => l.Contains("\"t\":\"source\"") && l.Contains("\"kind\":\"xtream\"") && !l.Contains("\"password\":\"\"")))
@@ -439,12 +440,21 @@ public sealed class Repository : IDisposable
                 File.Delete(SnapshotPath);
             }
         }
+    });
+
+    /// <summary>
+    /// Read the guides kept from the last download. The app is already in use while this runs:
+    /// the engine parses a guide without blocking other calls.
+    /// </summary>
+    public Task LoadCachedGuides() => Bg(() =>
+    {
         if (!Directory.Exists(EpgDir)) return;
         foreach (var f in Directory.EnumerateFiles(EpgDir, "*.xml"))
         {
             try { _core.Call("import_xmltv_file", new { path = f }); }
             catch (IptvException e) { Log($"cached guide {Path.GetFileName(f)} unreadable: {e.Message}"); }
         }
+        StartupTrace.Mark("guides read");
     });
 
     /// <summary>Age of the cached guide for a source, or null if none is cached.</summary>

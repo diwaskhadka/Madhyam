@@ -478,6 +478,11 @@ public partial class MainWindow
             return;
         }
 
+        if (_playerNow == null && _vlcStarting is { IsCompleted: false } starting)
+        {
+            SetStatus("Starting the player…");
+            await Task.WhenAny(starting);
+        }
         _player.Stop();
         _vodPlaying = !it.IsLive;
         MoveVideo(it.IsLive ? LiveVideoHost : VodVideoHost);
@@ -531,7 +536,7 @@ public partial class MainWindow
     public void StopPlayback()
     {
         SaveProgress();
-        _player.Stop();
+        _playerNow?.Stop();
         _playIndex = -1;
         _playingId = null;
         var wasVod = _vodPlaying;
@@ -553,7 +558,7 @@ public partial class MainWindow
     private void SaveProgress()
     {
         if (Playing is not { IsLive: false } it) return;
-        var len = _player.Length;
+        var len = _playerNow?.Length ?? 0;
         if (len > 0) _ = _repo.SetProgress(it.Id, _player.Time / 1000.0, len / 1000.0);
     }
 
