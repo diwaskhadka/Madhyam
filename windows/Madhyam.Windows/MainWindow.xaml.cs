@@ -831,7 +831,8 @@ public partial class MainWindow : Window
         }
         VodPlayerBox.Margin = fs ? new Thickness(0) : new Thickness(18, 6 - VodScroll.VerticalOffset * (_vodPlaying || _trailerOpen ? 1 : 0), 18, 14);
         LiveCloseBtn.Visibility = Playing is { IsLive: true } ? Visibility.Visible : Visibility.Collapsed;
-        LiveBadge.Visibility = Playing is { IsLive: true } ? Visibility.Visible : Visibility.Collapsed;
+        LiveBadge.Visibility = Playing is { IsLive: true, IsCatchup: false } ? Visibility.Visible : Visibility.Collapsed;
+        GoLiveBtn.Visibility = Playing is { IsCatchup: true } ? Visibility.Visible : Visibility.Collapsed;
         Grid.SetRowSpan(VodPlayerBox, fs ? 3 : 1);
         Grid.SetRow(VodPlayerBox, fs ? 0 : 1);
 
@@ -1115,11 +1116,11 @@ public partial class MainWindow : Window
                 await Zap(1);
                 e.Handled = true;
                 break;
-            case Key.Left when !typing && (ctrl || _fullscreen || _vodPlaying):
+            case Key.Left when !typing && (ctrl || _fullscreen || Playing is { CanSeek: true }):
                 SeekBy(-10_000);
                 e.Handled = true;
                 break;
-            case Key.Right when !typing && (ctrl || _fullscreen || _vodPlaying):
+            case Key.Right when !typing && (ctrl || _fullscreen || Playing is { CanSeek: true }):
                 SeekBy(10_000);
                 e.Handled = true;
                 break;
@@ -1238,11 +1239,15 @@ public partial class MainWindow : Window
     private async Task Zap(int dir)
     {
         var n = _playlist.Count;
+        // Leaving a recording: coming back to its place shows the channel live again.
+        var recording = Playing?.Channel;
+        var at = _playIndex;
         for (var step = 1; step < n; step++)
         {
             var i = ((_playIndex + dir * step) % n + n) % n;
             if (Parental.HideNow(_playlist[i])) continue;
             await PlayAt(i);
+            if (recording != null && _playIndex != at && at < _playlist.Count && _playlist[at].Id == recording.Id) _playlist[at] = recording;
             return;
         }
     }
@@ -1272,11 +1277,11 @@ public partial class MainWindow : Window
     {
         _ticks++;
         Parental.CheckExpiry();
-        if (_vodPlaying && _player.Length > 0 && !SeekBar.IsMouseCaptureWithin)
+        if (_playerNow != null && Playing is { CanSeek: true } && PlayLength > 0 && !SeekBar.IsMouseCaptureWithin)
         {
-            SeekBar.Value = Math.Clamp((double)_player.Time / _player.Length, 0, 1);
-            TimePos.Text = Fmt(_player.Time);
-            TimeLen.Text = Fmt(_player.Length);
+            SeekBar.Value = Math.Clamp((double)PlayTime / PlayLength, 0, 1);
+            TimePos.Text = Fmt(PlayTime);
+            TimeLen.Text = Fmt(PlayLength);
         }
         if (_ticks % 15 == 0) SaveProgress();
         if (_ticks % 60 == 0)

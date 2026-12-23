@@ -93,6 +93,27 @@ public sealed class ItemVm : Observable
     public double DurationSec { get; init; }
     public double DurationHint { get; init; } // from the provider (episodes)
 
+    /// <summary>Days of past programmes the provider keeps for this channel (Xtream catch-up); 0 = none.</summary>
+    public int ArchiveDays { get; init; }
+    public bool HasCatchup => IsLive && ArchiveDays > 0;
+    public string CatchupTip => $"Catch-up: replay programmes from the last {(ArchiveDays == 1 ? "day" : $"{ArchiveDays} days")}";
+    /// <summary>Set on a recording being replayed: the channel it is from and the programme.</summary>
+    public ItemVm? Channel { get; private init; }
+    public Programme? Recorded { get; private init; }
+    public bool IsCatchup => Recorded != null;
+    /// <summary>Has a start and an end, so it can be sought: everything but live channels.</summary>
+    public bool CanSeek => !IsLive || IsCatchup;
+
+    /// <summary>
+    /// This channel playing a past programme. It stays a "live" item with the channel's id, so it
+    /// plays in Live TV, is locked and zapped like the channel, and saves no resume position.
+    /// </summary>
+    public ItemVm Recording(string url, Programme p) => new()
+    {
+        Id = Id, Kind = Kind, Name = Name, Group = Group, Logo = Logo, Url = url, UserAgent = UserAgent,
+        Referrer = Referrer, SourceId = SourceId, ArchiveDays = ArchiveDays, Channel = this, Recorded = p,
+    };
+
     public double WatchedRatio => DurationSec > 0 ? Math.Clamp(PositionSec / DurationSec, 0, 1) : 0;
     public bool IsWatched => WatchedRatio >= 0.95;
     public string TypeBadge => Kind switch { "live" => "LIVE", "series" => "SERIES", "episode" => "EPISODE", _ => "MOVIE" };
@@ -201,6 +222,9 @@ public sealed class ProgrammeVm
     public required long Now { get; init; }
     public bool IsLive => P.Start <= Now && Now < P.Stop;
     public bool IsPast => P.Stop <= Now;
+    /// <summary>Over, and still in the provider's archive.</summary>
+    public bool CanReplay { get; init; }
+    public bool IsGone => IsPast && !CanReplay;
     public double Progress => P.Progress(Now);
     public string TimeRange =>
         $"{DateTimeOffset.FromUnixTimeSeconds(P.Start).LocalDateTime:HH:mm} – {DateTimeOffset.FromUnixTimeSeconds(P.Stop).LocalDateTime:HH:mm}";
@@ -297,6 +321,8 @@ public sealed class Repository : IDisposable
             Season = Str(extra, "season"),
             Episode = Str(extra, "episode"),
             SourceId = (int)Long(o, "source"),
+            // M3U lists describe catch-up in their own ways ("catchup" attribute): not supported.
+            ArchiveDays = Str(extra, "catchup") == null ? (int)Long(o, "archive_days") : 0,
             SeriesId = Str(o, "series"),
             AddedAt = Long(extra, "added") is var a and > 0 ? a : Long(extra, "last_modified"),
             PlayedAt = Long(o, "played_at"),
@@ -665,6 +691,7 @@ public sealed class Repository : IDisposable
             }
             finally { if (File.Exists(file)) File.Delete(file); }
         }
+        _archiveGuides.Clear(); // the new guide replaced what the panel's own listings had added
         // Drop cached guides of URLs the source no longer lists.
         foreach (var stale in EpgFiles(id).Where(f => !Enumerable.Range(0, index).Select(i => EpgFile(id, i)).Contains(f)).ToList())
             File.Delete(stale);
@@ -957,6 +984,7 @@ public sealed class Repository : IDisposable
     public Task ClearEpg() => Bg(() =>
     {
         _core.Call("clear_epg");
+        _archiveGuides.Clear();
         if (Directory.Exists(EpgDir)) Directory.Delete(EpgDir, recursive: true);
     });
 
@@ -1026,6 +1054,72 @@ public sealed class Repository : IDisposable
             ? list.EnumerateArray().Select(ParseProgramme).ToList()
             : new List<Programme>();
     });
+
+    // ---------------------------------------------------------------- catch-up
+
+    /// <summary>Is this programme over and still in the channel's archive?</summary>
+    public static bool CanReplay(ItemVm channel, Programme p, long now) =>
+        channel.HasCatchup && p.Stop <= now && p.Start >= now - channel.ArchiveDays * 86_400L;
+
+    private readonly HashSet<string> _archiveGuides = new();
+
+    /// <summary>
+    /// Ask the panel for the channel's own listing, once per channel: it reaches further back than
+    /// the big guide and exists for channels that guide does not have. True when something was added.
+    /// </summary>
+    public async Task<bool> LoadArchiveGuide(ItemVm channel)
+    {
+        if (!channel.HasCatchup || !_archiveGuides.Add(channel.Id)) return false;
+        try
+        {
+            var url = await Bg(() => _core.Call("short_epg_url", new { id = channel.Id, full = true }).GetString() ?? "");
+            var body = await GetBytes(url, channel.SourceId);
+            await Bg(() => _core.Import("short_epg", body, new { id = channel.Id, fill = true }));
+            return true;
+        }
+        catch (Exception e)
+        {
+            _archiveGuides.Remove(channel.Id); // try again next time
+            Log($"past guide of {channel.Name} failed: {e.Message}");
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// Address of a past programme in the provider's archive, <paramref name="skipMinutes"/> into it,
+    /// or null when the source has no such addresses.
+    /// </summary>
+    public async Task<string?> CatchupUrl(ItemVm channel, Programme p, int skipMinutes = 0)
+    {
+        var start = p.Start - Offset + skipMinutes * 60L; // the panel knows nothing of the offset shown here
+        var minutes = Math.Clamp((int)Math.Ceiling((p.Stop - p.Start) / 60.0) - skipMinutes, 1, 24 * 60);
+        var zone = await ServerZone(channel.SourceId);
+        var offset = (long)zone.GetUtcOffset(DateTimeOffset.FromUnixTimeSeconds(start)).TotalSeconds;
+        try
+        {
+            return await Bg(() => _core.Call("timeshift_url",
+                new { id = channel.Id, start, duration_min = minutes, server_offset = offset }).GetString());
+        }
+        catch (IptvException) { return null; }
+    }
+
+    private readonly Dictionary<int, TimeZoneInfo> _serverZones = new();
+
+    /// <summary>The panel's time zone: catch-up addresses carry its local time, not UTC.</summary>
+    private async Task<TimeZoneInfo> ServerZone(int source)
+    {
+        if (_serverZones.TryGetValue(source, out var known)) return known;
+        try
+        {
+            var name = (await Account(source)).Timezone;
+            return _serverZones[source] = name.Length > 0 ? TimeZoneInfo.FindSystemTimeZoneById(name) : TimeZoneInfo.Utc;
+        }
+        catch (Exception e)
+        {
+            Log($"server time zone unknown, catch-up uses UTC: {e.Message}");
+            return TimeZoneInfo.Utc;
+        }
+    }
 
     /// <summary>Ids of all favorites, to draw filled stars in lists.</summary>
     public Task<HashSet<string>> FavoriteIds() => Bg(() =>

@@ -48,7 +48,7 @@ Other Xtream calls:
 | method | args | result |
 |---|---|---|
 | `series_info_url` | `id` (series) | URL. Fetch it, then `iptv_import("series_info", body, {id})`. |
-| `short_epg_url` | `id` (live), `limit?` | URL. Fetch it, then `iptv_import("short_epg", body, {id})`. |
+| `short_epg_url` | `id` (live), `limit?`, `full?` | URL. Fetch it, then `iptv_import("short_epg", body, {id})`. With `full` it lists all the panel has, past programmes included; import that with `fill: true` to add only what the guide does not cover. |
 | `timeshift_url` | `id`, `start`, `duration_min?`, `server_offset?` | catch-up URL |
 
 ## Browsing

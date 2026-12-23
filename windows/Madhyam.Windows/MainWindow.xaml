@@ -215,7 +215,11 @@
                                                 </Grid>
                                             </Border>
                                             <StackPanel Grid.Column="1" Margin="10,0,4,0" VerticalAlignment="Center">
-                                                <TextBlock Text="{Binding Title}" FontSize="13.5" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                                                <DockPanel>
+                                                    <TextBlock DockPanel.Dock="Right" Text="&#xE81C;" FontFamily="{StaticResource Icons}" FontSize="11.5" Foreground="{StaticResource Accent}" Margin="6,0,0,0" VerticalAlignment="Center"
+                                                               ToolTip="{Binding CatchupTip}" Visibility="{Binding HasCatchup, Converter={StaticResource BoolVis}}" />
+                                                    <TextBlock Text="{Binding Title}" FontSize="13.5" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                                                </DockPanel>
                                                 <TextBlock Text="{Binding NowTitle}" FontSize="12" Foreground="{StaticResource Muted}" TextTrimming="CharacterEllipsis" Margin="0,1,0,0" />
                                                 <Grid Margin="0,3,0,0" Visibility="{Binding HasNow, Converter={StaticResource BoolVis}}">
                                                     <Grid.ColumnDefinitions>
@@ -268,7 +272,7 @@
                                     BorderThickness="1" Padding="14,10,14,14">
                                 <DockPanel>
                                     <Grid x:Name="LiveCardHeader" DockPanel.Dock="Top" Margin="2,0,0,10">
-                                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,150,0">
+                                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,250,0">
                                             <Border x:Name="LiveBadge" CornerRadius="9" Background="#2622C55E" Padding="8,2" VerticalAlignment="Center"
                                                     Visibility="Collapsed" Margin="0,0,10,0">
                                                 <StackPanel Orientation="Horizontal">
@@ -281,6 +285,10 @@
                                                 <TextBlock x:Name="LiveCardSub" FontSize="12" Foreground="{StaticResource Muted}" TextTrimming="CharacterEllipsis" />
                                             </StackPanel>
                                         </StackPanel>
+                                        <Button x:Name="GoLiveBtn" Style="{StaticResource PillButton}" Click="GoLive_Click" HorizontalAlignment="Right"
+                                                VerticalAlignment="Center" Margin="0,0,136,0" Visibility="Collapsed" ToolTip="Watch what the channel shows now">
+                                            <TextBlock Text="Go live" VerticalAlignment="Center" />
+                                        </Button>
                                         <Button x:Name="LiveCloseBtn" Style="{StaticResource PillButton}" Click="LiveClose_Click" HorizontalAlignment="Right"
                                                 VerticalAlignment="Center" Visibility="Collapsed" ToolTip="Stop playback">
                                             <StackPanel Orientation="Horizontal">
@@ -389,14 +397,15 @@
                             </Grid>
                             <TextBlock x:Name="GuideEmpty" DockPanel.Dock="Top" Foreground="{StaticResource Muted}" Margin="6,4" TextWrapping="Wrap"
                                        Text="No programme guide for this channel." Visibility="Collapsed" />
-                            <ListBox x:Name="GuideList" Style="{StaticResource PlainList}" ItemContainerStyle="{StaticResource CardItem}" MaxHeight="340">
+                            <ListBox x:Name="GuideList" Style="{StaticResource PlainList}" ItemContainerStyle="{StaticResource CardItem}" MaxHeight="340"
+                                     MouseLeftButtonUp="GuideList_MouseLeftButtonUp" KeyDown="GuideList_KeyDown">
                                 <ListBox.ItemTemplate>
                                     <DataTemplate>
                                         <StackPanel>
                                             <StackPanel.Style>
                                                 <Style TargetType="StackPanel">
                                                     <Style.Triggers>
-                                                        <DataTrigger Binding="{Binding IsPast}" Value="True">
+                                                        <DataTrigger Binding="{Binding IsGone}" Value="True">
                                                             <Setter Property="Opacity" Value="0.5" />
                                                         </DataTrigger>
                                                     </Style.Triggers>
@@ -408,6 +417,8 @@
                                                         Visibility="{Binding IsLive, Converter={StaticResource BoolVis}}">
                                                     <TextBlock Text="LIVE" FontSize="10" FontWeight="Bold" Foreground="{StaticResource LiveRed}" />
                                                 </Border>
+                                                <TextBlock Text="REPLAY" FontSize="10" FontWeight="Bold" Foreground="{StaticResource Accent}" VerticalAlignment="Center"
+                                                           Margin="12,0,0,0" ToolTip="Click to replay" Visibility="{Binding CanReplay, Converter={StaticResource BoolVis}}" />
                                             </StackPanel>
                                             <TextBlock Text="{Binding Title}" FontSize="14.5" FontWeight="SemiBold" Margin="0,6,0,0" TextTrimming="CharacterEllipsis" />
                                             <ProgressBar Style="{StaticResource ThinProgress}" Value="{Binding Progress, Mode=OneWay}" Margin="0,8,0,0"

@@ -314,16 +314,29 @@ public partial class MainWindow
     /// <summary>Called by PlayAt when a new stream starts.</summary>
     private void OnNewMedia(ItemVm it)
     {
-        var vod = !it.IsLive;
+        var vod = it.CanSeek;
         SeekRow.Visibility = vod ? Visibility.Visible : Visibility.Collapsed;
         TimeRow.Visibility = vod ? Visibility.Visible : Visibility.Collapsed;
         Back10Btn.Visibility = vod ? Visibility.Visible : Visibility.Collapsed;
         Fwd10Btn.Visibility = vod ? Visibility.Visible : Visibility.Collapsed;
+        var step = it.IsCatchup ? "1 min" : "10 s"; // recordings are sought by whole minutes, see SeekBy
+        Back10Btn.ToolTip = $"Back {step} (←)";
+        Fwd10Btn.ToolTip = $"Forward {step} (→)";
         SpeedBtn.Visibility = vod ? Visibility.Visible : Visibility.Collapsed;
-        BarTitle.Text = it.IsLive ? it.DisplayName : "";
-        BarLive.Visibility = it.IsLive ? Visibility.Visible : Visibility.Collapsed;
+        BarTitle.Text = it.Recorded is { } replay ? $"{replay.Title}  ·  {it.DisplayName}" : it.IsLive ? it.DisplayName : "";
+        BarLive.Visibility = it.CanSeek ? Visibility.Collapsed : Visibility.Visible;
         SubsBtn.Visibility = it.IsLive ? Visibility.Collapsed : Visibility.Visible; // subtitles are a film / episode thing
-        if (it.IsLive)
+        if (it.Recorded is { } p)
+        {
+            var from = DateTimeOffset.FromUnixTimeSeconds(p.Start).LocalDateTime;
+            LiveCardTitle.Text = p.Title;
+            LiveCardSub.Text = $"Recording  ·  {it.DisplayName}  ·  {from:ddd d MMM, HH:mm} – {DateTimeOffset.FromUnixTimeSeconds(p.Stop).LocalDateTime:HH:mm}";
+            SeekBar.Value = 0;
+            TimePos.Text = "0:00";
+            TimeLen.Text = Fmt(PlayLength);
+            NextEpisodeBtn.Visibility = Visibility.Collapsed;
+        }
+        else if (it.IsLive)
         {
             LiveCardTitle.Text = it.DisplayName;
             LiveCardSub.Text = it.HasNow ? $"Now: {it.NowTitle}" : it.Group;
@@ -361,12 +374,43 @@ public partial class MainWindow
 
     private void SeekBy(long ms)
     {
-        if (Playing is { IsLive: false } && _player.Length > 0)
-        {
-            _player.Time = Math.Clamp(_player.Time + ms, 0, _player.Length);
-            ShowOsd(ms > 0 ? $"+{ms / 1000} s   {Fmt(_player.Time)}" : $"−{-ms / 1000} s   {Fmt(_player.Time)}");
-            ShowBar();
-        }
+        if (Playing is not { CanSeek: true } || PlayLength <= 0) return;
+        if (Playing.IsCatchup) ms = Math.Sign(ms) * 60_000; // archive addresses start on whole minutes
+        var to = Math.Clamp(PlayTime + ms, 0, PlayLength);
+        SeekTo(to);
+        ShowOsd($"{(ms > 0 ? "+" : "−")}{Math.Abs(ms) / 1000} s   {Fmt(to)}");
+        ShowBar();
+    }
+
+    /// <summary>
+    /// Some panels send a recording as an endless stream with no length. Its length is then the
+    /// programme's, and seeking asks the panel for the recording from another minute on.
+    /// </summary>
+    private bool SeeksInStream => Playing is not { IsCatchup: true } || (_player.Length > 0 && _player.IsSeekable);
+
+    /// <summary>Position in the film or programme (ms), also when the stream started part-way.</summary>
+    private long PlayTime => Math.Max(0, _player.Time) + _catchupSkip * 1000L;
+
+    private long PlayLength => Playing is { Recorded: { } p } && (_catchupSkip > 0 || _player.Length <= 0)
+        ? (p.Stop - p.Start) * 1000
+        : _player.Length;
+
+    private void SeekTo(long ms)
+    {
+        if (SeeksInStream && ms >= _catchupSkip * 1000L) _player.Time = ms - _catchupSkip * 1000L;
+        else _ = ReopenCatchup((int)(ms / 60_000));
+    }
+
+    private async Task ReopenCatchup(int minutes)
+    {
+        if (Playing is not { Recorded: { } p, Channel: { } channel } it) return;
+        minutes = Math.Clamp(minutes, 0, (int)Math.Max(0, (p.Stop - p.Start - 1) / 60));
+        var url = await _repo.CatchupUrl(channel, p, minutes);
+        if (Playing != it || !Uri.TryCreate(url, UriKind.Absolute, out var uri)) return;
+        using var media = BuildMedia(it, uri, 0);
+        _player.Stop(); // the old connection first: many accounts allow only one
+        _catchupSkip = minutes * 60;
+        _player.Play(media);
     }
 
     private async void NextEpisode_Click(object sender, RoutedEventArgs e)
@@ -376,20 +420,19 @@ public partial class MainWindow
 
     private void SeekBar_PreviewMouseUp(object sender, MouseButtonEventArgs e)
     {
-        if (Playing is { IsLive: false } && _player.Length > 0)
-            _player.Time = (long)(SeekBar.Value * _player.Length);
+        if (Playing is { CanSeek: true } && PlayLength > 0) SeekTo((long)(SeekBar.Value * PlayLength));
     }
 
     /// <summary>Time preview above the seek bar where the mouse is.</summary>
     private void SeekBar_MouseMove(object sender, MouseEventArgs e)
     {
-        if (_player.Length <= 0 || SeekBar.ActualWidth <= 0) return;
+        if (PlayLength <= 0 || SeekBar.ActualWidth <= 0) return;
         var x = e.GetPosition(SeekBar).X;
         // While the window switches to full screen the position can be NaN; a NaN margin
         // breaks layout on every frame ("should not return NaN values as its DesiredSize").
         if (!double.IsFinite(x)) return;
         var ratio = Math.Clamp(x / SeekBar.ActualWidth, 0, 1);
-        SeekTipText.Text = Fmt((long)(ratio * _player.Length));
+        SeekTipText.Text = Fmt((long)(ratio * PlayLength));
         SeekTip.Visibility = Visibility.Visible;
         SeekTip.Margin = new Thickness(Math.Max(0, x - 24), -26, 0, 0);
         SeekBar.MouseLeave -= HideSeekTip;
@@ -847,7 +890,7 @@ public partial class MainWindow
     private void Restyle()
     {
         if (Playing is not { } it || !Uri.TryCreate(_player.Media?.Mrl ?? "", UriKind.Absolute, out var uri)) return;
-        var time = it.IsLive ? 0 : Math.Max(0, _player.Time) / 1000.0;
+        var time = !it.CanSeek ? 0 : Math.Max(0, _player.Time) / 1000.0;
         var spu = _player.Spu;
         var audio = _player.AudioTrack;
         var paused = _player.State == VLCState.Paused;
